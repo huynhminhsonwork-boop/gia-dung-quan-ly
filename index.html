@@ -116,11 +116,12 @@ let TXF={m:'',t:'',c:'',q:'',chk:false,lim:100};
 let dbh=null, storeMode='local', dirty=new Set(), saveTimer=null, saving=false;
 const LS='gd_master_v1';
 
-function blank(){return {cfg:{opening:0,adj:0,fixPct:13.5,txPct:6,taxPct:1.5,vcPct:5.5,vcCap:50000,vcOn:1,infra:3000,labor:2900,budget:{}},cats:DEFAULT_CATS.map(([t,n,g])=>({t,n,g})),tx:[],loans:[],pos:[],dues:[],skus:[],costs:[],shopee:{},lastBackup:null}}
+function blank(){return {cfg:{opening:0,adj:0,fixPct:13.5,txPct:6,taxPct:1.5,vcPct:5.5,vcCap:50000,vcOn:1,infra:3000,labor:2900,budget:{}},cats:DEFAULT_CATS.map(([t,n,g])=>({t,n,g})),tx:[],loans:[],pos:[],dues:[],skus:[],costs:[],shopee:{},del:{},lastBackup:null}}
 function normalize(d){
   const b=blank();S=Object.assign(b,d||{});S.cfg=Object.assign(b.cfg,(d&&d.cfg)||{});
   ['tx','loans','pos','dues','skus','costs','cats'].forEach(k=>{if(!Array.isArray(S[k]))S[k]=b[k]});
   if(!S.shopee||typeof S.shopee!=='object')S.shopee={};
+  if(!S.del||typeof S.del!=='object')S.del={};
   ensureCats();
 }
 function ensureCats(){
@@ -151,6 +152,7 @@ function docsFor(){ // chia dữ liệu thành các tài liệu nhỏ
 let lastWritten={};
 function markDirty(){ // lưu local ngay, cloud (nếu có) sau 600ms
   try{localStorage.setItem(LS,JSON.stringify(S))}catch(e){}
+  if(SYNC&&!dbh){syncDirty=true;try{localStorage.setItem('gd_dirty','1')}catch(e){}clearTimeout(pushTimer);pushTimer=setTimeout(syncNow,1500);setSaveState('Đang đồng bộ…');return}
   if(storeMode==='cloud'){clearTimeout(saveTimer);saveTimer=setTimeout(flush,600);setSaveState('Đang lưu…')}
   else setSaveState('Đã lưu trên trình duyệt');
 }
@@ -588,7 +590,7 @@ function payDue(d){
   },{cols:1});
 }
 function undoDue(d){
-  if(d.txId){S.tx=S.tx.filter(x=>x.id!==d.txId);S.pos.forEach(p=>{p.payments=(p.payments||[]).filter(y=>y.due!==d.id)})}
+  if(d.txId){tomb(d.txId);S.tx=S.tx.filter(x=>x.id!==d.txId);S.pos.forEach(p=>{p.payments=(p.payments||[]).filter(y=>y.due!==d.id)})}
   d.paid=false;d.txId=null;markDirty();render();toast('Đã hoàn tác');
 }
 
@@ -699,6 +701,12 @@ function vSet(){
   <div class="card"><h2>Danh mục thu / chi</h2><p class="note">Chọn nhóm cho từng danh mục — nhóm quyết định cách tính trong Báo cáo LNR.</p>
    <div style="max-height:360px;overflow:auto"><table><tbody>${S.cats.map((c,i)=>`<tr><td><span class="chip ${c.t==='thu'?'c-g':'c-r'}">${c.t==='thu'?'Thu':'Chi'}</span> ${esc(c.n)}</td><td><select data-catg="${i}">${Object.entries(GROUPS).filter(([g])=>gType(g)===c.t).map(([g,l])=>`<option value="${g}" ${c.g===g?'selected':''}>${l}</option>`).join('')}</select></td><td class="r"><button class="btn s d" data-del-cat="${i}">Xóa</button></td></tr>`).join('')}</tbody></table></div>
    <div class="row" style="margin-top:10px"><select id="nc_t"><option value="chi">Chi</option><option value="thu">Thu</option></select><input id="nc_n" placeholder="Tên danh mục mới" style="flex:1"><button class="btn" data-act="addcat">Thêm</button></div></div>
+  <div class="card"><h2>Đồng bộ nhiều máy (Google Drive miễn phí)</h2>
+   <p class="note">Trạng thái: <b>${SYNC?'đã kết nối':(dbh?'đang dùng cloud của Claude':'chưa kết nối')}</b> · <span id="syncst">${esc(window.__save||'')}</span></p>
+   ${dbh?'':`<div class="fld"><label>Địa chỉ Web App (Apps Script)</label><input id="sy_url" value="${esc(SYNC?SYNC.url:'')}" placeholder="https://script.google.com/macros/s/.../exec"></div>
+   <div class="fld"><label>Mã bảo mật</label><input id="sy_key" value="${esc(SYNC?SYNC.key:'')}"></div>
+   <div class="row"><button class="btn p" data-act="synccon">Lưu & kết nối</button>${SYNC?'<button class="btn" data-act="syncnow">Đồng bộ ngay</button><button class="btn" data-act="synclink">Sao chép link cho máy khác</button><button class="btn d" data-act="syncoff">Ngắt</button>':''}</div>
+   <p class="note">Dán link đã sao chép vào trình duyệt trên điện thoại / máy khác là tự kết nối, không cần nhập lại.</p>`}</div>
   <div class="card"><h2>Sao lưu & dữ liệu</h2>
    <p class="note">Lần sao lưu cuối: ${lb?fd(lb):'chưa có'}. Nên sao lưu mỗi tuần${storeMode==='cloud'?'':' — dữ liệu đang chỉ nằm trong trình duyệt này'}.</p>
    <div class="row"><button class="btn p" data-act="bk">Tải bản sao lưu (.json)</button><label class="btn">Khôi phục từ file<input type="file" accept=".json" data-restore hidden></label></div>
@@ -719,22 +727,26 @@ document.addEventListener('click',async e=>{
   if(d.alert){const a=d.alert;if(a==='chk'){TXF={m:'',t:'',c:'',q:'',chk:true,lim:100};go('tx')}else go(a);return}
   if(d.drill){const [ty,c]=d.drill.split('|');TXF={m:MONTH,t:ty,c,q:'',chk:false,lim:100};go('tx');return}
   if(d.editTx){addTx(S.tx.find(x=>x.id===d.editTx));return}
-  if(d.delTx){if(await confirmBox('Xóa giao dịch này?','Xóa')){S.tx=S.tx.filter(x=>x.id!==d.delTx);markDirty();render();toast('Đã xóa')}return}
+  if(d.delTx){if(await confirmBox('Xóa giao dịch này?','Xóa')){tomb(d.delTx);S.tx=S.tx.filter(x=>x.id!==d.delTx);markDirty();render();toast('Đã xóa')}return}
   if(d.editPo){poForm(S.pos.find(x=>x.id===d.editPo));return}
-  if(d.delPo){if(await confirmBox('Xóa đơn nhập này? (các khoản đã ghi trong sổ chi vẫn giữ nguyên)','Xóa')){S.pos=S.pos.filter(x=>x.id!==d.delPo);markDirty();render()}return}
+  if(d.delPo){if(await confirmBox('Xóa đơn nhập này? (các khoản đã ghi trong sổ chi vẫn giữ nguyên)','Xóa')){tomb(d.delPo);S.pos=S.pos.filter(x=>x.id!==d.delPo);markDirty();render()}return}
   if(d.payPo){payPo(S.pos.find(x=>x.id===d.payPo));return}
   if(d.costPo){costFromPo(S.pos.find(x=>x.id===d.costPo));return}
   if(d.payDue){payDue(S.dues.find(x=>x.id===d.payDue));return}
   if(d.undoDue){undoDue(S.dues.find(x=>x.id===d.undoDue));return}
   if(d.editDue){dueForm(S.dues.find(x=>x.id===d.editDue));return}
-  if(d.delDue){if(await confirmBox('Xóa khoản công nợ này?','Xóa')){S.dues=S.dues.filter(x=>x.id!==d.delDue);markDirty();render()}return}
+  if(d.delDue){if(await confirmBox('Xóa khoản công nợ này?','Xóa')){tomb(d.delDue);S.dues=S.dues.filter(x=>x.id!==d.delDue);markDirty();render()}return}
   if(d.toggleLoan){const l=S.loans.find(x=>x.id===d.toggleLoan);l.paid=!l.paid;markDirty();render();return}
   if(d.editLoan){loanForm(S.loans.find(x=>x.id===d.editLoan));return}
-  if(d.delLoan){if(await confirmBox('Xóa khoản vay này?','Xóa')){S.loans=S.loans.filter(x=>x.id!==d.delLoan);markDirty();render()}return}
-  if(d.delSku){if(await confirmBox('Xóa SKU '+d.delSku+'?','Xóa')){S.skus=S.skus.filter(x=>x.sku!==d.delSku);markDirty();render()}return}
+  if(d.delLoan){if(await confirmBox('Xóa khoản vay này?','Xóa')){tomb(d.delLoan);S.loans=S.loans.filter(x=>x.id!==d.delLoan);markDirty();render()}return}
+  if(d.delSku){if(await confirmBox('Xóa SKU '+d.delSku+'?','Xóa')){tomb('sku:'+d.delSku);S.skus=S.skus.filter(x=>x.sku!==d.delSku);markDirty();render()}return}
   if(d.delCat!==undefined){const c=S.cats[d.delCat];if(S.tx.some(r=>r.t===c.t&&r.c===c.n)){toast('Danh mục đang có giao dịch, không xóa được');return}S.cats.splice(Number(d.delCat),1);markDirty();render();return}
   switch(d.act){
     case'alerts':ALL_ALERTS=!ALL_ALERTS;render();break;
+    case'synccon':{const u=$('#sy_url').value.trim(),k=$('#sy_key').value.trim();if(!/^https:\/\/script\.google\.com\/macros\/s\/[^/]+\/exec$/.test(u))return toast('Địa chỉ Web App chưa đúng');if(!k)return toast('Nhập mã bảo mật');setSync({url:u,key:k});syncVer=0;syncDirty=true;await syncNow();render();break}
+    case'syncnow':await syncNow();render();break;
+    case'syncoff':setSync(null);render();toast('Đã ngắt đồng bộ (dữ liệu vẫn còn trên máy này)');break;
+    case'synclink':{const l=location.href.split('#')[0]+'#sync='+encodeURIComponent(SYNC.url)+'|'+encodeURIComponent(SYNC.key);try{await navigator.clipboard.writeText(l);toast('Đã sao chép link')}catch(e){modal('Link kết nối',`<p class="note">Sao chép link này, mở trên máy khác. Đừng chia sẻ cho người ngoài.</p><textarea rows="4" style="width:100%">${esc(l)}</textarea>`)}break}
     case'seed':doSeed();break;
     case'blank':normalize(null);afterLoadInit();markDirty();render();break;
     case'addtx':addTx();break;
@@ -751,7 +763,7 @@ document.addEventListener('click',async e=>{
     case'txcsv':{const L=['Ngày,Loại,Danh mục,Số tiền,Diễn giải,Ghi chú'];S.tx.slice().sort((a,b)=>(a.d||'')<(b.d||'')?-1:1).forEach(r=>L.push([r.d?fd(r.d):'',r.t==='thu'?'Thu':'Chi',r.c,r.a,r.n,r.g].map(csvCell).join(',')));saveFile('so-thu-chi.csv','﻿'+L.join('\n'),'text/csv');break}
     case'bk':{S.lastBackup=today();markDirty();const ok=await saveFile('sao-luu-gia-dung-'+today()+'.json',JSON.stringify(backupObj()),'application/json');if(ok)toast('Đã tạo bản sao lưu');render();break}
     case'reload':{await loadAll();afterLoadInit();render();toast('Đã tải lại');break}
-    case'wipe':if(await confirmBox('Xóa TOÀN BỘ dữ liệu? Hãy chắc chắn bạn đã tải bản sao lưu.','Xóa hết')){normalize(null);S.tx=[];markDirty();render()}break;
+    case'wipe':if(await confirmBox('Xóa TOÀN BỘ dữ liệu (kể cả trên các máy đang đồng bộ)? Hãy chắc chắn bạn đã tải bản sao lưu.','Xóa hết')){const del=Object.assign({},S.del);S.tx.forEach(r=>del[r.id]=1);S.loans.forEach(r=>del[r.id]=1);S.pos.forEach(r=>del[r.id]=1);S.dues.forEach(r=>del[r.id]=1);S.skus.forEach(r=>del['sku:'+r.sku]=1);normalize(null);S.del=del;markDirty();render()}break;
     case'addcat':{const n=$('#nc_n').value.trim(),ty=$('#nc_t').value;if(!n)return;if(S.cats.some(c=>c.t===ty&&c.n===n))return toast('Đã có danh mục này');S.cats.push({t:ty,n,g:ty==='thu'?'thuKhong':'chiKhong'});markDirty();render();break}
   }
   if(t.id==='fab'&&S)addTx();
@@ -782,6 +794,58 @@ document.addEventListener('input',e=>{ // ô tìm kiếm: lọc ngay, giữ con 
   }
 });
 
+/* ============ Đồng bộ qua Google Apps Script ============ */
+let SYNC=null,syncVer=0,syncDirty=false,syncBusy=false,syncAgain=false,pushTimer=null;
+try{SYNC=JSON.parse(localStorage.getItem('gd_sync_v1')||'null');syncVer=Number(localStorage.getItem('gd_ver_v1')||0);syncDirty=localStorage.getItem('gd_dirty')==='1'}catch(e){}
+function setSync(c){SYNC=c;try{if(c)localStorage.setItem('gd_sync_v1',JSON.stringify(c));else{localStorage.removeItem('gd_sync_v1');localStorage.removeItem('gd_ver_v1')}}catch(e){}}
+function tomb(id){if(S)S.del[id]=Date.now()}
+function setVer(v,dirty){syncVer=v;syncDirty=dirty;try{localStorage.setItem('gd_ver_v1',String(v));localStorage.setItem('gd_dirty',dirty?'1':'0')}catch(e){}}
+function mergeState(L,R){
+  const del=Object.assign({},R.del||{},L.del||{});
+  const out=Object.assign({},R,L);
+  [['tx',x=>x.id],['loans',x=>x.id],['pos',x=>x.id],['dues',x=>x.id],['skus',x=>'sku:'+x.sku]].forEach(([k,key])=>{
+    const m=new Map();(R[k]||[]).forEach(x=>m.set(key(x),x));(L[k]||[]).forEach(x=>m.set(key(x),x));
+    out[k]=[...m].filter(([id])=>!del[id]).map(([,v])=>v);
+  });
+  const mc=new Map();(R.cats||[]).forEach(c=>mc.set(c.t+'|'+c.n,c));(L.cats||[]).forEach(c=>mc.set(c.t+'|'+c.n,c));out.cats=[...mc.values()];
+  const mk=new Map();(R.costs||[]).forEach(c=>mk.set(c.sku,c));(L.costs||[]).forEach(c=>mk.set(c.sku,c));out.costs=[...mk.values()];
+  out.cfg=Object.assign({},R.cfg,L.cfg);out.cfg.budget=Object.assign({},(R.cfg||{}).budget,(L.cfg||{}).budget);
+  out.shopee=Object.assign({},R.shopee,L.shopee);out.del=del;
+  return out;
+}
+async function syncCall(body){
+  const r=body?await fetch(SYNC.url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(body)})
+              :await fetch(SYNC.url+'?key='+encodeURIComponent(SYNC.key));
+  if(!r.ok)throw new Error('HTTP '+r.status);
+  return r.json();
+}
+async function syncNow(){
+  if(!SYNC||dbh)return;
+  if(syncBusy){syncAgain=true;return}
+  syncBusy=true;setSaveState('Đang đồng bộ…');
+  try{
+    const r=await syncCall();
+    if(r.error)throw new Error(r.error==='auth'?'sai mã bảo mật':r.error);
+    let adopted=false;
+    if(r.data&&r.v!==syncVer){
+      if(S&&syncDirty)normalize(mergeState(S,r.data));else normalize(r.data);
+      adopted=true;try{localStorage.setItem(LS,JSON.stringify(S))}catch(e){}
+    }
+    if(S&&(syncDirty||adopted||!r.data)&&(syncDirty||!r.data)){
+      const p=await syncCall({key:SYNC.key,base:r.v||0,data:S});
+      if(p.error)throw new Error(p.error);
+      if(p.conflict){syncAgain=true;setVer(syncVer,true)}else setVer(p.v,false);
+    }else setVer(r.v||0,false);
+    setSaveState('Đã đồng bộ ✓ '+new Date().toLocaleTimeString('vi-VN',{hour:'2-digit',minute:'2-digit'}));
+    if(adopted&&S&&!$('#mbg')){if(!MONTH)afterLoadInit();render()}
+  }catch(e){setSaveState('⚠ Chưa đồng bộ được ('+e.message+') — dữ liệu vẫn lưu trên máy này')}
+  syncBusy=false;
+  const se=$('#syncst');if(se)se.textContent=window.__save||'';
+  if(syncAgain){syncAgain=false;setTimeout(syncNow,400)}
+}
+setInterval(()=>{if(SYNC&&!document.hidden&&!syncDirty)syncNow()},60000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)syncNow()});
+
 /* ============ Khởi động ============ */
 function afterLoadInit(){
   const ms=isoMonths(),cur=today().slice(0,7);
@@ -789,12 +853,15 @@ function afterLoadInit(){
   MONTH=withData?cur:(ms.filter(m=>S.tx.some(r=>r.d&&ym(r.d)===m)).pop()||cur);
 }
 (async function main(){
+  const hs=location.hash.match(/^#sync=([^|]+)\|(.+)$/);
+  if(hs){try{setSync({url:decodeURIComponent(hs[1]),key:decodeURIComponent(hs[2])});setVer(0,false);history.replaceState(null,'',location.pathname)}catch(e){}}
   const h=location.hash.replace('#','');if(TABS.some(t=>t[0]===h))VIEW=h;
-  const ok=await loadAll();
+  let ok=await loadAll();
+  if(!ok&&SYNC&&!dbh){await syncNow();ok=!!S}
   if(ok)afterLoadInit();
   if(storeMode==='cloud'&&!ok){setSaveState('Lưu trên cloud')}
   render();
-  if(ok&&storeMode==='local'&&window.claude){/* cloud không khả dụng */}
+  if(SYNC&&!dbh&&S)syncNow();
 })();
 </script>
 </body>

@@ -585,7 +585,7 @@ function poTabs(){const n=recvOpen().filter(r=>r.d<=addDays(today(),1)).length;r
 function recvText(){
   const L=recvOpen().sort((a,b)=>(a.d+(a.time||''))<(b.d+(b.time||''))?-1:1);
   if(!L.length)return 'Không có lịch giao/nhận hàng sắp tới.';
-  return '📦 LỊCH GIAO / NHẬN HÀNG\n'+L.map(r=>`\n• ${dowOf(r.d)} ${fd(r.d)} – ${r.kind==='giao'?'BÀN GIAO':'NHẬN HÀNG'}\n  Đơn vị: ${r.who||'—'}\n  Thời gian: ${r.time||'—'}${r.pack?'\n  Đóng gói: '+r.pack.replace(/\n/g,'; '):''}${r.qty?'\n  Số lượng: '+r.qty:''}${r.note?'\n  Ghi chú: '+r.note.replace(/\n/g,'; '):''}`).join('\n');
+  return '📦 LỊCH GIAO / NHẬN HÀNG\n'+L.map(r=>`\n• ${dowOf(r.d)} ${fd(r.d)} – ${r.kind==='giao'?'BÀN GIAO':'NHẬN HÀNG'}\n  Đơn vị: ${r.who||'—'}\n  Thời gian: ${r.time||'—'}${r.pack?'\n  Đóng gói: '+r.pack.replace(/\n/g,'; '):''}${r.qty?'\n  Số lượng: '+r.qty.replace(/\n/g,'; '):''}${r.note?'\n  Ghi chú: '+r.note.replace(/\n/g,'; '):''}`).join('\n');
 }
 function recvForm(r){
   const n=!r;r=r||{d:today(),kind:'nhan',who:'',time:'',pack:'',qty:'',note:'',po:''};
@@ -595,7 +595,7 @@ function recvForm(r){
     {k:'who',label:'Đơn vị lấy / giao hàng',type:'text',ph:'VD: Shopee, chú Quang xe tải',span:1},
     {k:'time',label:'Dự kiến thời gian giao / lấy',type:'text',ph:'VD: Nguyên ngày, sáng sau 10h30',span:1},
     {k:'pack',label:'Yêu cầu đóng gói (mỗi dòng 1 ý)',type:'area',span:1},
-    {k:'qty',label:'Số lượng nhận hàng',type:'text',ph:'Điền khi hàng về'},
+    {k:'qty',label:'Số lượng nhận hàng (mỗi dòng 1 SKU, VD: LBCDAN: 25.000)',type:'area',span:1},
     {k:'po',label:'Gắn với đơn nhập (nếu có)',type:'select',opts:[['','— Không —'],...S.pos.filter(x=>x.st!=='Hủy').map(x=>[x.id,x.code+' · '+x.sku])]},
     {k:'note',label:'Ghi chú',type:'area',span:1}],r,v=>{
     if(!v.d)return 'Chọn ngày';if(!v.who)return 'Nhập đơn vị lấy / giao hàng';
@@ -616,7 +616,7 @@ function vRecv(){
    <div class="card kpi"><div class="l">Đã xong</div><div class="v pos">${cnt.done} lịch</div><div class="s">Đã nhận / bàn giao</div></div></div>
   <div class="row" style="margin-bottom:10px"><div class="seg">${tab('open','Cần xử lý',open.length)}${tab('done','Đã xong',cnt.done)}${tab('all','Tất cả',L.length)}</div></div>
   ${list.length?`<div class="tw"><table class="sticky1"><thead><tr><th>Thứ</th><th>Ngày</th><th>Loại</th><th>Đơn vị lấy / giao hàng</th><th>Dự kiến thời gian</th><th>Yêu cầu đóng gói</th><th>Số lượng nhận</th><th>Ghi chú</th><th></th></tr></thead><tbody>
-  ${list.map(r=>{const po=r.po&&S.pos.find(x=>x.id===r.po);const late=!r.done&&r.d<t;return `<tr style="${r.done?'opacity:.55':''}${r.d===t&&!r.done?';background:var(--pri-bg)':''}"><td><b>${dowOf(r.d)}</b></td><td>${fd(r.d)}${r.d===t?' <span class="chip c-a">hôm nay</span>':''}${late?' <span class="chip c-r">quá hạn</span>':''}</td><td><span class="chip ${r.kind==='giao'?'c-b':'c-g'}">${r.kind==='giao'?'Bàn giao':'Nhận hàng'}</span></td><td>${esc(r.who)}${po?`<div class="note">${esc(po.code)}</div>`:''}</td><td>${esc(r.time)||'—'}</td><td style="white-space:pre-line">${esc(r.pack)||'—'}</td><td>${esc(r.qty)||'—'}</td><td style="white-space:pre-line">${esc(r.note)||'—'}</td>
+  ${list.map(r=>{const po=r.po&&S.pos.find(x=>x.id===r.po);const late=!r.done&&r.d<t;return `<tr style="${r.done?'opacity:.55':''}${r.d===t&&!r.done?';background:var(--pri-bg)':''}"><td><b>${dowOf(r.d)}</b></td><td>${fd(r.d)}${r.d===t?' <span class="chip c-a">hôm nay</span>':''}${late?' <span class="chip c-r">quá hạn</span>':''}</td><td><span class="chip ${r.kind==='giao'?'c-b':'c-g'}">${r.kind==='giao'?'Bàn giao':'Nhận hàng'}</span></td><td>${esc(r.who)}${po?`<div class="note">${esc(po.code)}</div>`:''}</td><td>${esc(r.time)||'—'}</td><td style="white-space:pre-line">${esc(r.pack)||'—'}</td><td style="white-space:pre-line">${esc(r.qty)||'—'}</td><td style="white-space:pre-line">${esc(r.note)||'—'}</td>
   <td class="r" style="white-space:nowrap"><button class="btn s ${r.done?'':'p'}" data-done-recv="${r.id}">${r.done?'Bỏ đánh dấu':(r.kind==='giao'?'Đã bàn giao':'Đã nhận')}</button> <button class="btn s" data-edit-recv="${r.id}">Sửa</button> <button class="btn s d" data-del-recv="${r.id}">Xóa</button></td></tr>`}).join('')}</tbody></table></div>`:`<div class="card empty">${RF.st==='open'?'Chưa có lịch nào cần xử lý. Bấm "+ Thêm lịch" khi đã xác nhận giờ giao / nhận hàng.':'Không có lịch nào trong mục này'}</div>`}`;
 }
 const poDone=p=>p.st==='Đã nhận'&&poRemain(p)===0;

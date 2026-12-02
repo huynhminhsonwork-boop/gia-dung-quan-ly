@@ -120,10 +120,10 @@ let TXF={m:'',t:'',c:'',q:'',chk:false,lim:100};
 let dbh=null, storeMode='local', dirty=new Set(), saveTimer=null, saving=false;
 const LS='gd_master_v1';
 
-function blank(){return {cfg:{opening:0,adj:0,fixPct:13.5,txPct:6,taxPct:1.5,vcPct:5.5,vcCap:50000,vcOn:1,infra:3000,labor:2900,minCash:0,budget:{}},cats:DEFAULT_CATS.map(([t,n,g])=>({t,n,g})),tx:[],loans:[],pos:[],dues:[],plans:[],skus:[],costs:[],shopee:{},del:{},lastBackup:null}}
+function blank(){return {cfg:{opening:0,adj:0,fixPct:13.5,txPct:6,taxPct:1.5,vcPct:5.5,vcCap:50000,vcOn:1,infra:3000,labor:2900,minCash:0,budget:{}},cats:DEFAULT_CATS.map(([t,n,g])=>({t,n,g})),tx:[],loans:[],pos:[],dues:[],plans:[],recv:[],skus:[],costs:[],shopee:{},del:{},lastBackup:null}}
 function normalize(d){
   const b=blank();S=Object.assign(b,d||{});S.cfg=Object.assign(b.cfg,(d&&d.cfg)||{});
-  ['tx','loans','pos','dues','plans','skus','costs','cats'].forEach(k=>{if(!Array.isArray(S[k]))S[k]=b[k]});
+  ['tx','loans','pos','dues','plans','recv','skus','costs','cats'].forEach(k=>{if(!Array.isArray(S[k]))S[k]=b[k]});
   if(!S.shopee||typeof S.shopee!=='object')S.shopee={};
   if(!S.del||typeof S.del!=='object')S.del={};
   ensureCats();
@@ -147,7 +147,7 @@ async function dbWrite(path,obj){await dbh.doc(path).set(obj)}
 
 function docsFor(){ // chia dữ liệu thành các tài liệu nhỏ
   const meta={cfg:S.cfg,cats:S.cats,shopee:S.shopee,lastBackup:S.lastBackup,costs:S.costs};
-  const out={'app/meta':meta,'app/loans':{items:S.loans},'app/pos':{items:S.pos},'app/dues':{items:S.dues},'app/plans':{items:S.plans},'app/skus':{items:S.skus}};
+  const out={'app/meta':meta,'app/loans':{items:S.loans},'app/pos':{items:S.pos},'app/dues':{items:S.dues},'app/plans':{items:S.plans},'app/recv':{items:S.recv},'app/skus':{items:S.skus}};
   const byM={};S.tx.forEach(r=>{const k=r.d?ym(r.d):'none';(byM[k]=byM[k]||[]).push(r)});
   Object.keys(byM).forEach(k=>out['tx/'+k]={items:byM[k]});
   out['app/index']={months:Object.keys(byM)};
@@ -187,7 +187,7 @@ async function loadAll(){
       if(meta){
         const idx=(await dbRead('app/index'))||{months:[]};
         const d={cfg:meta.cfg,cats:meta.cats,shopee:meta.shopee,lastBackup:meta.lastBackup,costs:meta.costs||[],tx:[]};
-        for(const k of ['loans','pos','dues','plans','skus']){const x=await dbRead('app/'+k);d[k]=(x&&x.items)||[]}
+        for(const k of ['loans','pos','dues','plans','recv','skus']){const x=await dbRead('app/'+k);d[k]=(x&&x.items)||[]}
         for(const m of idx.months||[]){const x=await dbRead('tx/'+m);if(x&&x.items)d.tx.push(...x.items)}
         normalize(d);storeMode='cloud';loaded=true;
         const docs=docsFor();Object.entries(docs).forEach(([p,o])=>lastWritten[p]=JSON.stringify(o));
@@ -577,7 +577,48 @@ function vReport(){
 
 /* ---- Nhập hàng ---- */
 function supplierList(){return [...new Set([...S.pos.map(p=>p.sup),...S.dues.map(d=>d.sup)].filter(Boolean))]}
-let PF={st:'open',sup:'',q:'',view:'list'},PM=null;
+let PF={st:'open',sup:'',q:'',view:'list',tab:'po'},PM=null,RF={st:'open'};
+const DOW=['Chủ nhật','Thứ 2','Thứ 3','Thứ 4','Thứ 5','Thứ 6','Thứ 7'];
+const dowOf=d=>d?DOW[new Date(d+'T00:00:00').getDay()]:'';
+const recvOpen=()=>S.recv.filter(r=>!r.done);
+function poTabs(){const n=recvOpen().filter(r=>r.d<=addDays(today(),1)).length;return `<div class="seg" style="margin-bottom:12px"><button class="${PF.tab==='po'?'on t':''}" data-pf="tpo">Đơn nhập</button><button class="${PF.tab==='recv'?'on t':''}" data-pf="trecv">Lịch giao / nhận hàng${n?` <span class="chip c-r">${n}</span>`:''}</button></div>`}
+function recvText(){
+  const L=recvOpen().sort((a,b)=>(a.d+(a.time||''))<(b.d+(b.time||''))?-1:1);
+  if(!L.length)return 'Không có lịch giao/nhận hàng sắp tới.';
+  return '📦 LỊCH GIAO / NHẬN HÀNG\n'+L.map(r=>`\n• ${dowOf(r.d)} ${fd(r.d)} – ${r.kind==='giao'?'BÀN GIAO':'NHẬN HÀNG'}\n  Đơn vị: ${r.who||'—'}\n  Thời gian: ${r.time||'—'}${r.pack?'\n  Đóng gói: '+r.pack.replace(/\n/g,'; '):''}${r.qty?'\n  Số lượng: '+r.qty:''}${r.note?'\n  Ghi chú: '+r.note.replace(/\n/g,'; '):''}`).join('\n');
+}
+function recvForm(r){
+  const n=!r;r=r||{d:today(),kind:'nhan',who:'',time:'',pack:'',qty:'',note:'',po:''};
+  formModal(n?'Thêm lịch giao / nhận hàng':'Sửa lịch giao / nhận hàng',[
+    {k:'kind',label:'Loại',type:'select',opts:[['nhan','Nhận hàng (hàng về)'],['giao','Bàn giao hàng (đi)']]},
+    {k:'d',label:'Ngày',type:'date'},
+    {k:'who',label:'Đơn vị lấy / giao hàng',type:'text',ph:'VD: Shopee, chú Quang xe tải',span:1},
+    {k:'time',label:'Dự kiến thời gian giao / lấy',type:'text',ph:'VD: Nguyên ngày, sáng sau 10h30',span:1},
+    {k:'pack',label:'Yêu cầu đóng gói (mỗi dòng 1 ý)',type:'area',span:1},
+    {k:'qty',label:'Số lượng nhận hàng',type:'text',ph:'Điền khi hàng về'},
+    {k:'po',label:'Gắn với đơn nhập (nếu có)',type:'select',opts:[['','— Không —'],...S.pos.filter(x=>x.st!=='Hủy').map(x=>[x.id,x.code+' · '+x.sku])]},
+    {k:'note',label:'Ghi chú',type:'area',span:1}],r,v=>{
+    if(!v.d)return 'Chọn ngày';if(!v.who)return 'Nhập đơn vị lấy / giao hàng';
+    if(n)S.recv.push(Object.assign({id:uid('rv'),done:false},v));else Object.assign(r,v);
+    markDirty();closeModal();render();toast('Đã lưu lịch');
+  });
+}
+function vRecv(){
+  const t=today(),L=S.recv,open=recvOpen(),tomorrow=addDays(t,1);
+  const cnt={today:open.filter(r=>r.d===t).length,tom:open.filter(r=>r.d===tomorrow).length,late:open.filter(r=>r.d<t).length,done:L.filter(r=>r.done).length};
+  const list=L.filter(r=>RF.st==='all'||(RF.st==='done'?r.done:!r.done)).sort((a,b)=>{const k=(a.d+(a.time||''))<(b.d+(b.time||''))?-1:1;return RF.st==='done'?-k:k});
+  const tab=(k,l,n)=>`<button class="${RF.st===k?'on':''}" data-rf="${k}">${l}${n!=null?' ('+n+')':''}</button>`;
+  return `<div class="row" style="margin-bottom:12px"><div><h1>Nhập hàng</h1><div class="note">Lịch giao / nhận hàng đã xác nhận để nhân viên trực nhận hoặc bàn giao</div></div><span class="sp"></span><button class="btn" data-act="copyrecv">Sao chép gửi Zalo</button><button class="btn p" data-act="addrecv">+ Thêm lịch</button></div>${poTabs()}
+  <div class="grid g4" style="margin-bottom:12px">
+   <div class="card kpi"><div class="l">Hôm nay</div><div class="v ${cnt.today?'neg':''}">${cnt.today} lịch</div><div class="s">${fd(t)} · ${dowOf(t)}</div></div>
+   <div class="card kpi"><div class="l">Ngày mai</div><div class="v">${cnt.tom} lịch</div><div class="s">${fd(tomorrow)} · ${dowOf(tomorrow)}</div></div>
+   <div class="card kpi"><div class="l">Quá hạn chưa xử lý</div><div class="v ${cnt.late?'neg':''}">${cnt.late} lịch</div><div class="s">Ngày đã qua nhưng chưa đánh dấu xong</div></div>
+   <div class="card kpi"><div class="l">Đã xong</div><div class="v pos">${cnt.done} lịch</div><div class="s">Đã nhận / bàn giao</div></div></div>
+  <div class="row" style="margin-bottom:10px"><div class="seg">${tab('open','Cần xử lý',open.length)}${tab('done','Đã xong',cnt.done)}${tab('all','Tất cả',L.length)}</div></div>
+  ${list.length?`<div class="tw"><table class="sticky1"><thead><tr><th>Thứ</th><th>Ngày</th><th>Loại</th><th>Đơn vị lấy / giao hàng</th><th>Dự kiến thời gian</th><th>Yêu cầu đóng gói</th><th>Số lượng nhận</th><th>Ghi chú</th><th></th></tr></thead><tbody>
+  ${list.map(r=>{const po=r.po&&S.pos.find(x=>x.id===r.po);const late=!r.done&&r.d<t;return `<tr style="${r.done?'opacity:.55':''}${r.d===t&&!r.done?';background:var(--pri-bg)':''}"><td><b>${dowOf(r.d)}</b></td><td>${fd(r.d)}${r.d===t?' <span class="chip c-a">hôm nay</span>':''}${late?' <span class="chip c-r">quá hạn</span>':''}</td><td><span class="chip ${r.kind==='giao'?'c-b':'c-g'}">${r.kind==='giao'?'Bàn giao':'Nhận hàng'}</span></td><td>${esc(r.who)}${po?`<div class="note">${esc(po.code)}</div>`:''}</td><td>${esc(r.time)||'—'}</td><td style="white-space:pre-line">${esc(r.pack)||'—'}</td><td>${esc(r.qty)||'—'}</td><td style="white-space:pre-line">${esc(r.note)||'—'}</td>
+  <td class="r" style="white-space:nowrap"><button class="btn s ${r.done?'':'p'}" data-done-recv="${r.id}">${r.done?'Bỏ đánh dấu':(r.kind==='giao'?'Đã bàn giao':'Đã nhận')}</button> <button class="btn s" data-edit-recv="${r.id}">Sửa</button> <button class="btn s d" data-del-recv="${r.id}">Xóa</button></td></tr>`}).join('')}</tbody></table></div>`:`<div class="card empty">${RF.st==='open'?'Chưa có lịch nào cần xử lý. Bấm "+ Thêm lịch" khi đã xác nhận giờ giao / nhận hàng.':'Không có lịch nào trong mục này'}</div>`}`;
+}
 const poDone=p=>p.st==='Đã nhận'&&poRemain(p)===0;
 function poState(p){return p.st==='Hủy'?'cancel':(poDone(p)?'done':'open')}
 function poChips(p){
@@ -603,6 +644,7 @@ function poCalendar(){
   return `<div class="row" style="margin-bottom:8px"><button class="btn s" data-pmshift="-1">‹</button><b>Tháng ${mlabel(m)}</b><button class="btn s" data-pmshift="1">›</button><button class="btn s" data-pmshift="0">Hôm nay</button><span class="sp"></span><span class="note">📦 đơn hàng về · 💸 hạn trả công nợ · <span class="chip c-a">chờ</span> <span class="chip c-r">trễ</span> <span class="chip c-g">đã nhận</span></span></div><div class="cal">${cells}</div>`;
 }
 function vPo(){
+  if(PF.tab==='recv')return vRecv();
   const t=today();
   const all=S.pos,cnt={open:0,done:0,cancel:0};all.forEach(p=>cnt[poState(p)]++);
   const wait=all.filter(p=>p.st==='Chờ hàng'||p.st==='Đang giao');
@@ -612,7 +654,7 @@ function vPo(){
     .sort((a,b)=>PF.st==='done'?((b.eta||b.d||'')<(a.eta||a.d||'')?-1:1):((a.eta||'9999')<(b.eta||'9999')?-1:1));
   const soon=wait.filter(p=>p.eta).sort((a,b)=>a.eta<b.eta?-1:1).slice(0,6);
   const tab=(k,l,n)=>`<button class="${PF.st===k?'on':''}" data-pf="${k}">${l}${n!=null?' ('+n+')':''}</button>`;
-  return `<div class="row" style="margin-bottom:12px"><div><h1>Nhập hàng</h1><div class="note">Theo dõi đơn nhập, thanh toán, giá vốn thực và lịch hàng về</div></div><span class="sp"></span><button class="btn" data-act="allocship">Phân bổ ship</button><button class="btn p" data-act="addpo">+ Đơn nhập mới</button></div>
+  return `<div class="row" style="margin-bottom:12px"><div><h1>Nhập hàng</h1><div class="note">Theo dõi đơn nhập, thanh toán, giá vốn thực và lịch hàng về</div></div><span class="sp"></span><button class="btn" data-act="allocship">Phân bổ ship</button><button class="btn p" data-act="addpo">+ Đơn nhập mới</button></div>${poTabs()}
   <div class="grid g4" style="margin-bottom:12px">
    <div class="card kpi" style="cursor:pointer" data-pf="open"><div class="l">Chưa hoàn thành</div><div class="v">${cnt.open} đơn</div><div class="s">Chờ hàng ${wait.length} · còn nợ ${vnd(remain)}</div></div>
    <div class="card kpi" style="cursor:pointer" data-pf="done"><div class="l">Đã hoàn thành</div><div class="v pos">${cnt.done} đơn</div><div class="s">Đã nhận đủ hàng và trả đủ tiền</div></div>
@@ -876,9 +918,16 @@ document.addEventListener('click',async e=>{
   if(d.delPlan){if(await confirmBox('Xóa kế hoạch này?','Xóa')){tomb(d.delPlan);S.plans=S.plans.filter(x=>x.id!==d.delPlan);markDirty();render()}return}
   if(d.donePlan){const pl=S.plans.find(x=>x.id===d.donePlan);txForm({t:pl.t,d:today(),c:'',a:pl.a,n:pl.n,g:'từ kế hoạch'},v=>{S.tx.push(Object.assign({id:uid('t')},v));pl.done=true;ensureCats();markDirty();closeModal();render();toast('Đã ghi vào sổ và đánh dấu hoàn thành')});return}
   if(d.cashm){TXF={m:d.cashm,t:'',c:'',q:'',chk:false,lim:100};go('tx');return}
+  if(d.editRecv){recvForm(S.recv.find(x=>x.id===d.editRecv));return}
+  if(d.delRecv){if(await confirmBox('Xóa lịch này?','Xóa')){tomb(d.delRecv);S.recv=S.recv.filter(x=>x.id!==d.delRecv);markDirty();render()}return}
+  if(d.doneRecv){const r=S.recv.find(x=>x.id===d.doneRecv);r.done=!r.done;
+    const po=r.done&&r.kind==='nhan'&&r.po&&S.pos.find(x=>x.id===r.po);
+    if(po&&po.st!=='Đã nhận'&&await confirmBox('Đánh dấu luôn đơn '+po.code+' là "Đã nhận"?','Đã nhận'))po.st='Đã nhận';
+    markDirty();render();return}
   if(d.editPo){poForm(S.pos.find(x=>x.id===d.editPo));return}
   if(d.delPo){if(await confirmBox('Xóa đơn nhập này? (các khoản đã ghi trong sổ chi vẫn giữ nguyên)','Xóa')){tomb(d.delPo);S.pos=S.pos.filter(x=>x.id!==d.delPo);markDirty();render()}return}
-  if(d.pf!==undefined&&t.tagName!=='SELECT'&&t.tagName!=='INPUT'){const k=d.pf;if(k==='vlist'||k==='vcal')PF.view=k==='vcal'?'cal':'list';else PF.st=k;render();return}
+  if(d.rf!==undefined){RF.st=d.rf;render();return}
+  if(d.pf!==undefined&&t.tagName!=='SELECT'&&t.tagName!=='INPUT'){const k=d.pf;if(k==='tpo'||k==='trecv'){PF.tab=k==='trecv'?'recv':'po';render();return}if(k==='vlist'||k==='vcal')PF.view=k==='vcal'?'cal':'list';else PF.st=k;render();return}
   if(d.pmshift!==undefined){const m=PM||MONTH||today().slice(0,7);PM=Number(d.pmshift)===0?today().slice(0,7):shiftM(m,Number(d.pmshift));render();return}
   if(d.payList){payList(d.payList);return}
   if(d.payEdit){const [a,b]=d.payEdit.split('|');payEdit(a,b);return}
@@ -906,6 +955,8 @@ document.addEventListener('click',async e=>{
     case'txreset':TXF={m:'',t:'',c:'',q:'',chk:false,lim:100};render();break;
     case'txmore':TXF.lim+=200;render();break;
     case'addpo':poForm();break;
+    case'addrecv':recvForm();break;
+    case'copyrecv':{const x=recvText();try{await navigator.clipboard.writeText(x);toast('Đã sao chép, dán vào Zalo gửi nhân viên')}catch(e){modal('Lịch giao / nhận hàng','<textarea rows="12" style="width:100%">'+esc(x)+'</textarea>',{actions:'<div class="row" style="justify-content:flex-end"><button class="btn" data-x="close">Đóng</button></div>'})}break}
     case'addplan':planForm();break;
     case'allocship':allocShip();break;
     case'adddue':dueForm();break;
@@ -917,7 +968,7 @@ document.addEventListener('click',async e=>{
     case'txcsv':{const L=['Ngày,Loại,Danh mục,Số tiền,Diễn giải,Ghi chú'];S.tx.slice().sort((a,b)=>(a.d||'')<(b.d||'')?-1:1).forEach(r=>L.push([r.d?fd(r.d):'',r.t==='thu'?'Thu':'Chi',r.c,r.a,r.n,r.g].map(csvCell).join(',')));saveFile('so-thu-chi.csv','﻿'+L.join('\n'),'text/csv');break}
     case'bk':{S.lastBackup=today();markDirty();const ok=await saveFile('sao-luu-gia-dung-'+today()+'.json',JSON.stringify(backupObj()),'application/json');if(ok)toast('Đã tạo bản sao lưu');render();break}
     case'reload':{await loadAll();afterLoadInit();render();toast('Đã tải lại');break}
-    case'wipe':if(await confirmBox('Xóa TOÀN BỘ dữ liệu (kể cả trên các máy đang đồng bộ)? Hãy chắc chắn bạn đã tải bản sao lưu.','Xóa hết')){const del=Object.assign({},S.del);S.tx.forEach(r=>del[r.id]=1);S.loans.forEach(r=>del[r.id]=1);S.pos.forEach(r=>del[r.id]=1);S.dues.forEach(r=>del[r.id]=1);S.plans.forEach(r=>del[r.id]=1);S.skus.forEach(r=>del['sku:'+r.sku]=1);normalize(null);S.del=del;markDirty();render()}break;
+    case'wipe':if(await confirmBox('Xóa TOÀN BỘ dữ liệu (kể cả trên các máy đang đồng bộ)? Hãy chắc chắn bạn đã tải bản sao lưu.','Xóa hết')){const del=Object.assign({},S.del);S.tx.forEach(r=>del[r.id]=1);S.loans.forEach(r=>del[r.id]=1);S.pos.forEach(r=>del[r.id]=1);S.dues.forEach(r=>del[r.id]=1);S.plans.forEach(r=>del[r.id]=1);S.recv.forEach(r=>del[r.id]=1);S.skus.forEach(r=>del['sku:'+r.sku]=1);normalize(null);S.del=del;markDirty();render()}break;
     case'addcat':{const n=$('#nc_n').value.trim(),ty=$('#nc_t').value;if(!n)return;if(S.cats.some(c=>c.t===ty&&c.n===n))return toast('Đã có danh mục này');S.cats.push({t:ty,n,g:ty==='thu'?'thuKhong':'chiKhong'});markDirty();render();break}
   }
   if(t.id==='fab'&&S)addTx();
@@ -959,7 +1010,7 @@ function setVer(v,dirty){syncVer=v;syncDirty=dirty;try{localStorage.setItem('gd_
 function mergeState(L,R){
   const del=Object.assign({},R.del||{},L.del||{});
   const out=Object.assign({},R,L);
-  [['tx',x=>x.id],['loans',x=>x.id],['pos',x=>x.id],['dues',x=>x.id],['plans',x=>x.id],['skus',x=>'sku:'+x.sku]].forEach(([k,key])=>{
+  [['tx',x=>x.id],['loans',x=>x.id],['pos',x=>x.id],['dues',x=>x.id],['plans',x=>x.id],['recv',x=>x.id],['skus',x=>'sku:'+x.sku]].forEach(([k,key])=>{
     const m=new Map();(R[k]||[]).forEach(x=>m.set(key(x),x));(L[k]||[]).forEach(x=>m.set(key(x),x));
     out[k]=[...m].filter(([id])=>!del[id]).map(([,v])=>v);
   });

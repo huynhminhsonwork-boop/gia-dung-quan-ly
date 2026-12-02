@@ -16,3 +16,5 @@ Người dùng: chủ doanh nghiệp nhỏ bán gia dụng trên Shopee, nói ti
 - Thêm danh mục mặc định: sửa `DEFAULT_CATS`. Đổi phí sàn mặc định: `blank()` → `cfg`.
 - Thêm cột/field vào bản ghi: thêm vào form, bảng, và đảm bảo bản ghi cũ thiếu field vẫn chạy (không có migration).
 - Sau khi sửa: chạy `node -e` kiểm cú pháp script, chạy 2 file test, rồi push `main`.
+
+- Nhập hàng có 2 tab (`PF.tab`): 'po' (đơn nhập, lọc `PF`, lịch tháng `poCalendar`; hoàn thành = `poDone`: đã nhận + hết nợ) và 'recv' (`vRecv`, lịch giao/nhận hàng đã xác nhận cho nhân viên trực, dữ liệu `S.recv` = {id,d,kind nhan|giao,who,time,pack,qty,note,po,done}; `recvForm`, `recvText` để sao chép gửi Zalo). `S.recv` đã nằm trong normalize/mergeState/docsFor/wipe. Test: tools/test_recv.py.

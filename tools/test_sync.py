@@ -1,6 +1,6 @@
 import asyncio,mimetypes,os,json,time,urllib.parse
 from playwright.async_api import async_playwright
-ROOT='/home/claude/app'
+ROOT='/home/claude/gia-dung-quan-ly'
 DB={'v':0,'data':None}
 KEY='k123'
 async def app(route):

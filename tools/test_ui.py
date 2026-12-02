@@ -1,6 +1,6 @@
 import asyncio,mimetypes,os
 from playwright.async_api import async_playwright
-ROOT='/home/claude/app'
+ROOT='/home/claude/gia-dung-quan-ly'
 async def handler(route):
     path=route.request.url.split('app.test/')[1].split('?')[0] or 'index.html'
     fp=os.path.join(ROOT,path)

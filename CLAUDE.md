@@ -7,6 +7,7 @@ Người dùng: chủ doanh nghiệp nhỏ bán gia dụng trên Shopee, nói ti
 - State toàn cục `S` = {cfg, cats, tx, loans, pos, dues, skus, costs, shopee, del, lastBackup}. Mọi thay đổi gọi `markDirty()` rồi `render()`. Xóa bản ghi phải gọi `tomb(id)` (SKU: `'sku:'+sku`) để đồng bộ không làm sống lại.
 - Lưu: localStorage (`gd_master_v1`) luôn có; nếu có `SYNC` (`gd_sync_v1`) thì đẩy cả `S` lên Apps Script (`syncNow`, gộp theo id bằng `mergeState`, khóa lạc quan bằng số phiên bản `v`). Khi chạy trong artifact của Claude thì dùng `claude.use('db')` thay cho sync.
 - Giao diện: hàm `vDash, vTx, vReport, vPo, vDebt, vLoan, vSku, vSet` trả về chuỗi HTML; sự kiện xử lý bằng ủy quyền ở `document.addEventListener('click'/'change')` qua thuộc tính `data-*`. Luôn `esc()` dữ liệu người dùng.
+- Dòng tiền: `S.plans` (kế hoạch thu/chi, lặp hằng tháng) + công nợ chưa trả + đơn nhập còn nợ → `forecast(days)` dự báo số dư theo ngày; `cashMonths()` tổng hợp thực tế theo tháng; view `vCash`. Cảnh báo quỹ thấp dùng `cfg.minCash`.
 - Tính toán chính: `monthRep` (báo cáo tháng), `skuCalc` (lời/lỗ SKU), `poRemain` (còn nợ đơn nhập, ưu tiên lịch công nợ).
 - `apps-script/Code.gs`: máy chủ đồng bộ (mẫu, KEY là placeholder). KHÔNG ghi mã bảo mật thật hay link `#sync=` vào repo công khai.
 - `tools/`: `parse.py`+`seed.py` tạo `seed.json` từ file Master; `test_ui.py`, `test_sync.py` kiểm thử bằng Playwright (route giả cho app và Apps Script).

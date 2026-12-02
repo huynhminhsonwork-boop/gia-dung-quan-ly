@@ -7,7 +7,7 @@ Dữ liệu đồng bộ giữa các máy qua Google Drive (Apps Script). Miễn
 - Máy mới: mở **link kết nối** (có `#sync=<địa chỉ Web App>|<mã bảo mật>`), chỉ cần mở 1 lần. Link này giữ kín, không ghi vào repo. Lấy lại ở app: Cài đặt > Đồng bộ > "Sao chép link cho máy khác".
 
 ## Chức năng
-Tổng quan · Thu/Chi · Báo cáo LNR · Nhập hàng (đơn nhập, trả tiền, phân bổ ship, giá vốn) · Công nợ NCC · Vay/Nợ · Lời/Lỗ SKU (nhập file Shopee) · Cài đặt (phí sàn, nhóm danh mục, sao lưu, đồng bộ).
+Tổng quan · Thu/Chi · Dòng tiền (dự báo 8 tuần, kế hoạch thu/chi, báo động quỹ thấp) · Báo cáo LNR · Nhập hàng (đơn nhập, trả tiền, phân bổ ship, giá vốn) · Công nợ NCC · Vay/Nợ · Lời/Lỗ SKU (nhập file Shopee) · Cài đặt (phí sàn, nhóm danh mục, sao lưu, đồng bộ).
 
 ## Quy tắc nghiệp vụ quan trọng (khớp file cũ)
 - Lợi nhuận ròng = Thu có lợi nhuận − Chi vận hành. Thu có LN = LN Shopee đã đối soát (**nhập tay mỗi tháng**) + LN bán lẻ ngoại sàn + Khác.

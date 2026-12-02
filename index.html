@@ -58,7 +58,7 @@ tr.clk{cursor:pointer}tr.clk:hover td{background:var(--bg)}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .seg{display:inline-flex;border:1px solid var(--line);border-radius:9px;overflow:hidden}
 .seg button{border:0;background:none;padding:7px 16px;cursor:pointer;font-weight:600;color:var(--mut)}
-.seg button.on.t{background:var(--pri);color:#fff}.seg button.on.c{background:var(--red);color:#fff}
+.seg button.on{background:var(--pri-bg);color:var(--pri)}.seg button.on.t{background:var(--pri);color:#fff}.seg button.on.c{background:var(--red);color:#fff}
 .fab{position:fixed;right:16px;bottom:16px;z-index:30;background:var(--pri);color:#fff;border:0;border-radius:99px;padding:13px 20px;font-weight:700;box-shadow:0 4px 16px rgba(0,0,0,.3);cursor:pointer}
 .toast{position:fixed;left:50%;bottom:78px;transform:translateX(-50%);background:#222;color:#fff;padding:9px 16px;border-radius:9px;z-index:60;font-size:13px}
 .bar{display:flex;height:8px;border-radius:5px;overflow:hidden;background:var(--bg)}
@@ -67,6 +67,10 @@ tr.clk{cursor:pointer}tr.clk:hover td{background:var(--bg)}
 .note{font-size:12px;color:var(--mut)}
 .sticky1 td:first-child,.sticky1 th:first-child{position:sticky;left:0;background:var(--card);z-index:1}
 .mi{width:112px;text-align:right}
+.cal{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}.cal .h{font-size:11px;color:var(--mut);text-align:center;font-weight:600}
+.cal .c{min-height:88px;border:1px solid var(--line);border-radius:8px;padding:3px;overflow:hidden}.cal .c.t{outline:2px solid var(--pri)}
+.ev{display:block;width:100%;text-align:left;border:0;border-radius:5px;font-size:11px;padding:2px 4px;margin-top:2px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@media(max-width:640px){.cal .c{min-height:60px}.ev{font-size:9px;padding:1px 2px}}
 @media(max-width:640px){.top{padding:8px 10px}.logo small{display:none}main{padding:12px 10px 96px}.two{grid-template-columns:1fr}.kpi .v{font-size:19px}}
 </style>
 </head>
@@ -573,22 +577,61 @@ function vReport(){
 
 /* ---- Nhập hàng ---- */
 function supplierList(){return [...new Set([...S.pos.map(p=>p.sup),...S.dues.map(d=>d.sup)].filter(Boolean))]}
+let PF={st:'open',sup:'',q:'',view:'list'},PM=null;
+const poDone=p=>p.st==='Đã nhận'&&poRemain(p)===0;
+function poState(p){return p.st==='Hủy'?'cancel':(poDone(p)?'done':'open')}
+function poChips(p){
+  if(p.st==='Hủy')return '<span class="chip c-n">Đã hủy</span>';
+  if(poDone(p))return '<span class="chip c-g">Hoàn thành</span>';
+  const a=[];
+  if(p.st!=='Đã nhận')a.push(`<span class="chip c-a">${p.st==='Đang giao'?'Đang giao':'Chờ hàng'}</span>`);
+  if(poRemain(p)>0)a.push(`<span class="chip c-r">Còn nợ ${fmt(poRemain(p))}</span>`);
+  return a.join(' ');
+}
+function poCalendar(){
+  const m=PM||MONTH||today().slice(0,7),[y,mo]=m.split('-').map(Number),t=today();
+  const lead=(new Date(y,mo-1,1).getDay()+6)%7,nd=new Date(y,mo,0).getDate();
+  const ev={};
+  S.pos.filter(p=>p.eta&&ym(p.eta)===m&&p.st!=='Hủy').forEach(p=>{
+    const late=!(p.st==='Đã nhận')&&p.eta<t;
+    (ev[p.eta]=ev[p.eta]||[]).push(`<button class="ev ${p.st==='Đã nhận'?'c-g':late?'c-r':'c-a'}" data-edit-po="${p.id}" title="${esc(p.code)} · ${esc(p.sup)} · ${fmt(p.qty)} cái">📦 ${esc(p.sku)} ${fmt(p.qty)}</button>`)});
+  S.dues.filter(d=>!d.paid&&d.due&&ym(d.due)===m).forEach(d=>{(ev[d.due]=ev[d.due]||[]).push(`<button class="ev c-b" data-edit-due="${d.id}" title="Hạn trả ${esc(d.sup)} ${esc(d.po)}">💸 ${esc(d.sup)} ${(d.a/1e6).toFixed(1)}tr</button>`)});
+  let cells=['T2','T3','T4','T5','T6','T7','CN'].map(x=>`<div class="h">${x}</div>`).join('');
+  for(let i=0;i<lead;i++)cells+='<div></div>';
+  for(let d=1;d<=nd;d++){const iso=m+'-'+String(d).padStart(2,'0');cells+=`<div class="c ${iso===t?'t':''}"><div class="note">${d}</div>${(ev[iso]||[]).join('')}</div>`}
+  const ms=[...new Set([...S.pos.map(p=>p.eta&&ym(p.eta)),m,t.slice(0,7)].filter(Boolean))].sort();
+  return `<div class="row" style="margin-bottom:8px"><button class="btn s" data-pmshift="-1">‹</button><b>Tháng ${mlabel(m)}</b><button class="btn s" data-pmshift="1">›</button><button class="btn s" data-pmshift="0">Hôm nay</button><span class="sp"></span><span class="note">📦 đơn hàng về · 💸 hạn trả công nợ · <span class="chip c-a">chờ</span> <span class="chip c-r">trễ</span> <span class="chip c-g">đã nhận</span></span></div><div class="cal">${cells}</div>`;
+}
 function vPo(){
-  const open=S.pos.filter(p=>p.st==='Chờ hàng'||p.st==='Đang giao');
-  const remain=S.pos.reduce((s,p)=>s+poRemain(p),0);
-  const list=S.pos.slice().sort((a,b)=>(b.d||'')<(a.d||'')?-1:1);
   const t=today();
-  return `<div class="row" style="margin-bottom:12px"><div><h1>Nhập hàng</h1><div class="note">Theo dõi đơn nhập, thanh toán, giá vốn thực của lô</div></div><span class="sp"></span><button class="btn" data-act="allocship">Phân bổ ship</button><button class="btn p" data-act="addpo">+ Đơn nhập mới</button></div>
-  <div class="grid g4" style="margin-bottom:12px"><div class="card kpi"><div class="l">Đang chờ hàng</div><div class="v">${open.length} đơn</div><div class="s">${vnd(open.reduce((s,p)=>s+poTotal(p),0))}</div></div>
-  <div class="card kpi"><div class="l">Còn phải thanh toán (theo đơn)</div><div class="v ${remain?'neg':''}">${vnd(remain)}</div><div class="s">Tổng − cọc − đã trả</div></div>
-  <div class="card kpi"><div class="l">Tổng đơn</div><div class="v">${S.pos.length}</div><div class="s">${vnd(S.pos.filter(p=>p.st!=='Hủy').reduce((s,p)=>s+poTotal(p),0))}</div></div></div>
-  ${list.length?`<datalist id="sups">${supplierList().map(s=>`<option value="${esc(s)}">`).join('')}</datalist><div class="tw"><table class="sticky1"><thead><tr><th>Mã đơn</th><th>SKU</th><th>Xưởng</th><th class="r">SL</th><th class="r">Giá nhập</th><th class="r">Tổng</th><th class="r">Đã trả</th><th class="r">Còn lại</th><th>Dự kiến về</th><th>Trạng thái</th><th class="r">Giá vốn thực</th><th></th></tr></thead><tbody>
+  const all=S.pos,cnt={open:0,done:0,cancel:0};all.forEach(p=>cnt[poState(p)]++);
+  const wait=all.filter(p=>p.st==='Chờ hàng'||p.st==='Đang giao');
+  const remain=all.reduce((s,p)=>s+poRemain(p),0);
+  const q=PF.q.toLowerCase();
+  const list=all.filter(p=>(PF.st==='all'||poState(p)===PF.st)&&(!PF.sup||p.sup===PF.sup)&&(!q||(p.code+' '+p.sku+' '+p.sup).toLowerCase().includes(q)))
+    .sort((a,b)=>PF.st==='done'?((b.eta||b.d||'')<(a.eta||a.d||'')?-1:1):((a.eta||'9999')<(b.eta||'9999')?-1:1));
+  const soon=wait.filter(p=>p.eta).sort((a,b)=>a.eta<b.eta?-1:1).slice(0,6);
+  const tab=(k,l,n)=>`<button class="${PF.st===k?'on':''}" data-pf="${k}">${l}${n!=null?' ('+n+')':''}</button>`;
+  return `<div class="row" style="margin-bottom:12px"><div><h1>Nhập hàng</h1><div class="note">Theo dõi đơn nhập, thanh toán, giá vốn thực và lịch hàng về</div></div><span class="sp"></span><button class="btn" data-act="allocship">Phân bổ ship</button><button class="btn p" data-act="addpo">+ Đơn nhập mới</button></div>
+  <div class="grid g4" style="margin-bottom:12px">
+   <div class="card kpi" style="cursor:pointer" data-pf="open"><div class="l">Chưa hoàn thành</div><div class="v">${cnt.open} đơn</div><div class="s">Chờ hàng ${wait.length} · còn nợ ${vnd(remain)}</div></div>
+   <div class="card kpi" style="cursor:pointer" data-pf="done"><div class="l">Đã hoàn thành</div><div class="v pos">${cnt.done} đơn</div><div class="s">Đã nhận đủ hàng và trả đủ tiền</div></div>
+   <div class="card kpi"><div class="l">Đang chờ hàng</div><div class="v">${wait.length} đơn</div><div class="s">${vnd(wait.reduce((s,p)=>s+poTotal(p),0))}</div></div>
+   <div class="card kpi"><div class="l">Còn phải thanh toán</div><div class="v ${remain?'neg':''}">${vnd(remain)}</div><div class="s">Tổng − cọc − đã trả</div></div>
+  </div>
+  ${soon.length?`<div class="card" style="margin-bottom:12px"><h2>Lịch hàng sắp về</h2><div class="row">${soon.map(p=>{const d=daysBetween(t,p.eta);return `<div class="card" style="padding:8px 12px;min-width:170px"><b>${fd(p.eta).slice(0,5)}</b> <span class="chip ${d<0?'c-r':d<=3?'c-a':'c-n'}">${d<0?'trễ '+(-d)+' ngày':d===0?'hôm nay':'còn '+d+' ngày'}</span><div>${esc(p.sku)}</div><div class="note">${esc(p.sup)} · ${fmt(p.qty)} cái</div></div>`}).join('')}</div></div>`:''}
+  <div class="row" style="margin-bottom:10px"><div class="seg">${tab('open','Chưa hoàn thành',cnt.open)}${tab('done','Đã hoàn thành',cnt.done)}${tab('all','Tất cả',all.length)}${cnt.cancel?tab('cancel','Đã hủy',cnt.cancel):''}</div>
+   <select data-pf="sup"><option value="">Mọi xưởng</option>${supplierList().map(s=>`<option ${PF.sup===s?'selected':''}>${esc(s)}</option>`).join('')}</select>
+   <input data-pf="q" placeholder="Tìm mã đơn, SKU…" value="${esc(PF.q)}" style="flex:1;min-width:130px">
+   <div class="seg"><button class="${PF.view==='list'?'on t':''}" data-pf="vlist">Danh sách</button><button class="${PF.view==='cal'?'on t':''}" data-pf="vcal">Lịch</button></div></div>
+  ${PF.view==='cal'?`<div class="card">${poCalendar()}</div>`:(list.length?`<datalist id="sups">${supplierList().map(s=>`<option value="${esc(s)}">`).join('')}</datalist><div class="tw"><table class="sticky1"><thead><tr><th>Mã đơn</th><th>SKU</th><th>Xưởng</th><th class="r">SL</th><th class="r">Giá nhập</th><th class="r">Tổng</th><th class="r">Đã trả</th><th class="r">Còn lại</th><th>Dự kiến về</th><th>Tiến độ</th><th>Trạng thái hàng</th><th class="r">Giá vốn thực</th><th></th></tr></thead><tbody>
   ${list.map(p=>{const dd=p.eta?daysBetween(t,p.eta):null,live=p.st==='Chờ hàng'||p.st==='Đang giao';return `<tr><td><b>${esc(p.code)}</b><div class="note">${fd(p.d)}</div></td><td>${esc(p.sku)}</td><td>${esc(p.sup)}</td><td class="r">${fmt(p.qty)}</td><td class="r">${fmt(p.price)}</td><td class="r">${fmt(poTotal(p))}</td><td class="r"><button class="btn s" data-pay-list="${p.id}" title="Xem / sửa các khoản đã trả">${fmt(poPaid(p))} ✎</button></td><td class="r ${poRemain(p)?'neg':''}">${p.settled?'<span class="chip c-g">Đủ</span>':fmt(poRemain(p))}</td>
   <td>${fd(p.eta)}${live&&dd!=null?`<div>${dd<0?`<span class="chip c-r">trễ ${-dd} ngày</span>`:`<span class="chip c-n">còn ${dd} ngày</span>`}</div>`:''}</td>
+  <td>${poChips(p)}</td>
   <td><select data-pst="${p.id}" style="padding:3px 6px">${PO_STATUS.map(s=>`<option ${p.st===s?'selected':''}>${s}</option>`).join('')}</select></td>
   <td class="r">${fmt(poUnit(p))}${(p.ship||p.tax)?`<div class="note">+ship/thuế ${fmt(((p.ship||0)+(p.tax||0))/(p.qty||1))}</div>`:''}</td>
   <td class="r" style="min-width:170px"><button class="btn s p" data-pay-po="${p.id}" ${poRemain(p)?'':'disabled'}>Trả tiền</button> <button class="btn s" data-cost-po="${p.id}">→ Giá vốn</button> <button class="btn s" data-edit-po="${p.id}">Sửa</button> <button class="btn s d" data-del-po="${p.id}">Xóa</button></td></tr>`}).join('')}
-  </tbody></table></div>`:'<div class="card empty">Chưa có đơn nhập nào</div>'}`;
+  </tbody></table></div><p class="note">Hoàn thành = đã nhận hàng và thanh toán đủ. Chưa hoàn thành = còn chờ hàng hoặc còn nợ tiền.</p>`:'<div class="card empty">Không có đơn nào trong mục này</div>')}`;
 }
 function poForm(p){
   const n=!p;p=p||{code:'',d:today(),sup:'',sku:'',qty:0,price:0,dep:0,eta:'',st:'Chờ hàng',ship:0,tax:0,packer:''};
@@ -820,7 +863,7 @@ function backupObj(){return {app:'gia-dung-master',v:1,exported:today(),data:S}}
 /* ============ Sự kiện ============ */
 document.addEventListener('click',async e=>{
   if(e.target.closest('input,select,textarea'))return;
-  const t=e.target.closest('button,[data-alert],[data-drill],[data-cashm],label');if(!t)return;
+  const t=e.target.closest('button,[data-alert],[data-drill],[data-cashm],[data-pf],label');if(!t)return;
   const d=t.dataset;
   if(d.x==='close'){closeModal();return}
   if(d.go){go(d.go);return}
@@ -835,6 +878,8 @@ document.addEventListener('click',async e=>{
   if(d.cashm){TXF={m:d.cashm,t:'',c:'',q:'',chk:false,lim:100};go('tx');return}
   if(d.editPo){poForm(S.pos.find(x=>x.id===d.editPo));return}
   if(d.delPo){if(await confirmBox('Xóa đơn nhập này? (các khoản đã ghi trong sổ chi vẫn giữ nguyên)','Xóa')){tomb(d.delPo);S.pos=S.pos.filter(x=>x.id!==d.delPo);markDirty();render()}return}
+  if(d.pf!==undefined&&t.tagName!=='SELECT'&&t.tagName!=='INPUT'){const k=d.pf;if(k==='vlist'||k==='vcal')PF.view=k==='vcal'?'cal':'list';else PF.st=k;render();return}
+  if(d.pmshift!==undefined){const m=PM||MONTH||today().slice(0,7);PM=Number(d.pmshift)===0?today().slice(0,7):shiftM(m,Number(d.pmshift));render();return}
   if(d.payList){payList(d.payList);return}
   if(d.payEdit){const [a,b]=d.payEdit.split('|');payEdit(a,b);return}
   if(d.payDel){const [a,b]=d.payDel.split('|');payDel(a,b);return}
@@ -883,6 +928,7 @@ document.addEventListener('change',e=>{
   if(d.txf){TXF[d.txf]=t.type==='checkbox'?t.checked:t.value;TXF.lim=100;if(d.txf==='t')TXF.c='';render();return}
   if(d.lf){LF[d.lf]=t.value;render();return}
   if(d.sf){SF[d.sf]=t.value;render();return}
+  if(d.pf==='sup'){PF.sup=t.value;render();return}
   if(d.pst){const p=S.pos.find(x=>x.id===d.pst);p.st=t.value;markDirty();render();if(t.value==='Đã nhận')toast('Đã nhận hàng — bấm "→ Giá vốn" để cập nhật giá vốn SKU');return}
   if(d.catg!==undefined){S.cats[d.catg].g=t.value;markDirty();toast('Đã đổi nhóm');return}
   if(d.cfg){S.cfg[d.cfg]=Number(t.value);markDirty();return}
@@ -899,8 +945,8 @@ document.addEventListener('change',e=>{
 });
 document.addEventListener('input',e=>{ // ô tìm kiếm: lọc ngay, giữ con trỏ
   const t=e.target,d=t.dataset;
-  if(d.txf==='q'||d.lf==='q'||d.sf==='q'){
-    clearTimeout(window.__qt);window.__qt=setTimeout(()=>{const pos=t.selectionStart;if(d.txf)TXF.q=t.value,TXF.lim=100;if(d.lf)LF.q=t.value;if(d.sf)SF.q=t.value;render();const n=document.querySelector(`[data-${d.txf?'txf':d.lf?'lf':'sf'}="q"]`);if(n){n.focus();try{n.setSelectionRange(pos,pos)}catch(e){}}},250);
+  if(d.txf==='q'||d.lf==='q'||d.sf==='q'||d.pf==='q'){
+    clearTimeout(window.__qt);window.__qt=setTimeout(()=>{const pos=t.selectionStart;if(d.txf)TXF.q=t.value,TXF.lim=100;if(d.lf)LF.q=t.value;if(d.sf)SF.q=t.value;if(d.pf)PF.q=t.value;render();const n=document.querySelector(`[data-${d.txf?'txf':d.lf?'lf':d.pf?'pf':'sf'}="q"]`);if(n){n.focus();try{n.setSelectionRange(pos,pos)}catch(e){}}},250);
   }
 });
 

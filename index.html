@@ -583,7 +583,7 @@ function vPo(){
   <div class="card kpi"><div class="l">Còn phải thanh toán (theo đơn)</div><div class="v ${remain?'neg':''}">${vnd(remain)}</div><div class="s">Tổng − cọc − đã trả</div></div>
   <div class="card kpi"><div class="l">Tổng đơn</div><div class="v">${S.pos.length}</div><div class="s">${vnd(S.pos.filter(p=>p.st!=='Hủy').reduce((s,p)=>s+poTotal(p),0))}</div></div></div>
   ${list.length?`<datalist id="sups">${supplierList().map(s=>`<option value="${esc(s)}">`).join('')}</datalist><div class="tw"><table class="sticky1"><thead><tr><th>Mã đơn</th><th>SKU</th><th>Xưởng</th><th class="r">SL</th><th class="r">Giá nhập</th><th class="r">Tổng</th><th class="r">Đã trả</th><th class="r">Còn lại</th><th>Dự kiến về</th><th>Trạng thái</th><th class="r">Giá vốn thực</th><th></th></tr></thead><tbody>
-  ${list.map(p=>{const dd=p.eta?daysBetween(t,p.eta):null,live=p.st==='Chờ hàng'||p.st==='Đang giao';return `<tr><td><b>${esc(p.code)}</b><div class="note">${fd(p.d)}</div></td><td>${esc(p.sku)}</td><td>${esc(p.sup)}</td><td class="r">${fmt(p.qty)}</td><td class="r">${fmt(p.price)}</td><td class="r">${fmt(poTotal(p))}</td><td class="r">${fmt(poPaid(p))}</td><td class="r ${poRemain(p)?'neg':''}">${p.settled?'<span class="chip c-g">Đủ</span>':fmt(poRemain(p))}</td>
+  ${list.map(p=>{const dd=p.eta?daysBetween(t,p.eta):null,live=p.st==='Chờ hàng'||p.st==='Đang giao';return `<tr><td><b>${esc(p.code)}</b><div class="note">${fd(p.d)}</div></td><td>${esc(p.sku)}</td><td>${esc(p.sup)}</td><td class="r">${fmt(p.qty)}</td><td class="r">${fmt(p.price)}</td><td class="r">${fmt(poTotal(p))}</td><td class="r"><button class="btn s" data-pay-list="${p.id}" title="Xem / sửa các khoản đã trả">${fmt(poPaid(p))} ✎</button></td><td class="r ${poRemain(p)?'neg':''}">${p.settled?'<span class="chip c-g">Đủ</span>':fmt(poRemain(p))}</td>
   <td>${fd(p.eta)}${live&&dd!=null?`<div>${dd<0?`<span class="chip c-r">trễ ${-dd} ngày</span>`:`<span class="chip c-n">còn ${dd} ngày</span>`}</div>`:''}</td>
   <td><select data-pst="${p.id}" style="padding:3px 6px">${PO_STATUS.map(s=>`<option ${p.st===s?'selected':''}>${s}</option>`).join('')}</select></td>
   <td class="r">${fmt(poUnit(p))}${(p.ship||p.tax)?`<div class="note">+ship/thuế ${fmt(((p.ship||0)+(p.tax||0))/(p.qty||1))}</div>`:''}</td>
@@ -606,10 +606,37 @@ function poForm(p){
 function payPo(p){
   formModal('Thanh toán đơn '+p.code,[{k:'d',label:'Ngày trả',type:'date'},{k:'a',label:'Số tiền (₫)',type:'money'},{k:'n',label:'Ghi chú',type:'text',span:1}],{d:today(),a:poRemain(p),n:''},v=>{
     if(!v.a)return 'Nhập số tiền';
+    if(v.a>poRemain(p)&&!window.__okOver){window.__okOver=true;return 'Số tiền lớn hơn phần còn lại ('+fmt(poRemain(p))+'). Bấm Lưu lần nữa nếu vẫn muốn ghi.'}
+    window.__okOver=false;
     const tid=uid('t');S.tx.push({id:tid,t:'chi',d:v.d,c:'NHẬP HÀNG',a:v.a,n:'Thanh toán '+p.code+' – '+p.sup,g:v.n});
     p.payments=p.payments||[];p.payments.push({id:uid('y'),d:v.d,a:v.a,tx:tid});
     markDirty();closeModal();render();toast('Đã trả '+vnd(v.a)+' và ghi vào sổ chi');
   },{extra:`<p class="note">Khoản này sẽ tự ghi vào sổ chi (danh mục NHẬP HÀNG). Còn lại sau khi trả sẽ tự cập nhật.</p>`});
+}
+function payList(pid){
+  const p=S.pos.find(x=>x.id===pid);if(!p)return;
+  const rows=(p.payments||[]).map(y=>`<tr><td>${fd(y.d)}</td><td class="r">${fmt(y.a)}</td><td class="note">${y.tx&&S.tx.some(x=>x.id===y.tx)?'đã ghi vào sổ chi':'không liên kết sổ'}</td><td class="r" style="white-space:nowrap"><button class="btn s" data-pay-edit="${pid}|${y.id}">Sửa</button> <button class="btn s d" data-pay-del="${pid}|${y.id}">Xóa</button></td></tr>`).join('');
+  modal('Các khoản đã trả — '+p.code,`<div class="two"><div class="fld"><label>Đã cọc (₫)</label><input id="pl_dep" inputmode="numeric" data-money value="${p.dep?fmt(p.dep):''}"></div><div class="fld"><label>Thanh toán</label><select id="pl_set"><option value="0" ${p.settled?'':'selected'}>Còn nợ / đang trả dần</option><option value="1" ${p.settled?'selected':''}>Đã thanh toán đủ</option></select></div></div>
+  <table><thead><tr><th>Ngày</th><th class="r">Số tiền</th><th></th><th></th></tr></thead><tbody>${rows||'<tr><td colspan="4" class="empty">Chưa có khoản trả nào ngoài tiền cọc</td></tr>'}</tbody></table>
+  <p class="note">Tổng đã trả ${vnd(poPaid(p))} / tổng đơn ${vnd(poTotal(p))}. Sửa hoặc xóa một khoản trả sẽ cập nhật luôn dòng chi tương ứng trong sổ thu/chi.</p>
+  <div class="row" style="justify-content:flex-end"><button class="btn" data-x="close">Đóng</button><button class="btn p" id="pl_save">Lưu</button></div>`);
+  $('#pl_save').onclick=()=>{p.dep=parseMoney($('#pl_dep').value);p.settled=$('#pl_set').value==='1';markDirty();closeModal();render();toast('Đã lưu')};
+}
+function payEdit(pid,yid){
+  const p=S.pos.find(x=>x.id===pid),y=(p.payments||[]).find(z=>z.id===yid);if(!y)return;
+  formModal('Sửa khoản trả',[{k:'d',label:'Ngày trả',type:'date'},{k:'a',label:'Số tiền (₫)',type:'money'}],{d:y.d,a:y.a},v=>{
+    if(!v.a)return 'Nhập số tiền';
+    y.d=v.d;y.a=v.a;const tx=S.tx.find(x=>x.id===y.tx);if(tx){tx.d=v.d;tx.a=v.a}
+    markDirty();render();payList(pid);toast('Đã cập nhật');
+  },{cols:1});
+}
+async function payDel(pid,yid){
+  const p=S.pos.find(x=>x.id===pid),y=(p.payments||[]).find(z=>z.id===yid);if(!y)return;
+  if(!await confirmBox('Xóa khoản trả '+vnd(y.a)+' ngày '+fd(y.d)+'? Dòng chi tương ứng trong sổ cũng sẽ bị xóa.','Xóa')){payList(pid);return}
+  if(y.tx){tomb(y.tx);S.tx=S.tx.filter(x=>x.id!==y.tx)}
+  if(y.due){const d=S.dues.find(x=>x.id===y.due);if(d){d.paid=false;d.txId=null}}
+  p.payments=p.payments.filter(z=>z.id!==yid);
+  markDirty();render();payList(pid);toast('Đã xóa khoản trả');
 }
 function costFromPo(p){
   const s=S.skus.find(x=>x.sku===p.sku);
@@ -808,6 +835,9 @@ document.addEventListener('click',async e=>{
   if(d.cashm){TXF={m:d.cashm,t:'',c:'',q:'',chk:false,lim:100};go('tx');return}
   if(d.editPo){poForm(S.pos.find(x=>x.id===d.editPo));return}
   if(d.delPo){if(await confirmBox('Xóa đơn nhập này? (các khoản đã ghi trong sổ chi vẫn giữ nguyên)','Xóa')){tomb(d.delPo);S.pos=S.pos.filter(x=>x.id!==d.delPo);markDirty();render()}return}
+  if(d.payList){payList(d.payList);return}
+  if(d.payEdit){const [a,b]=d.payEdit.split('|');payEdit(a,b);return}
+  if(d.payDel){const [a,b]=d.payDel.split('|');payDel(a,b);return}
   if(d.payPo){payPo(S.pos.find(x=>x.id===d.payPo));return}
   if(d.costPo){costFromPo(S.pos.find(x=>x.id===d.costPo));return}
   if(d.payDue){payDue(S.dues.find(x=>x.id===d.payDue));return}

@@ -426,7 +426,7 @@ function vTx(){
   const ms=isoMonths().reverse();
   const cats=[...new Set(S.cats.filter(c=>!TXF.t||c.t===TXF.t).map(c=>c.n))].sort();
   const show=rows.slice(0,TXF.lim);
-  return `<div class="row" style="margin-bottom:12px"><div><h1>Thu / Chi</h1><div class="note">Sổ giao dịch · <span id="savestate">${storeMode==='cloud'?'Lưu trên cloud':'Lưu trên trình duyệt'}</span></div></div><span class="sp"></span><button class="btn p" data-act="addtx">+ Ghi thu / chi</button></div>
+  return `<div class="row" style="margin-bottom:12px"><div><h1>Thu / Chi</h1><div class="note">Sổ giao dịch · <span id="savestate">${storeMode==='cloud'?'Lưu trên cloud':'Lưu trên trình duyệt'}</span></div></div><span class="sp"></span><button class="btn" data-act="impbank">📥 Nhập sao kê ngân hàng</button><button class="btn p" data-act="addtx">+ Ghi thu / chi</button></div>
   <div class="card" style="margin-bottom:12px"><div class="row">
    <select data-txf="m"><option value="">Tất cả tháng</option>${ms.map(m=>`<option value="${m}" ${TXF.m===m?'selected':''}>${mlabel(m)}</option>`).join('')}<option value="none" ${TXF.m==='none'?'selected':''}>Chưa có ngày</option></select>
    <select data-txf="t"><option value="">Thu + Chi</option><option value="thu" ${TXF.t==='thu'?'selected':''}>Chỉ thu</option><option value="chi" ${TXF.t==='chi'?'selected':''}>Chỉ chi</option></select>
@@ -465,6 +465,96 @@ function addTx(r){
     else{S.tx.push(Object.assign({id:uid('t')},v));toast('Đã ghi '+(v.t==='thu'?'thu ':'chi ')+vnd(v.a))}
     ensureCats();markDirty();closeModal();MONTH=v.d?ym(v.d):MONTH;render();
   });
+}
+
+/* ---- Nhập sao kê ngân hàng (MB Bank) ---- */
+const nrm=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/đ/g,'d').replace(/Đ/g,'d').toLowerCase().replace(/\s+/g,' ').trim();
+const wre=s=>new RegExp(s.split('').map(ch=>ch===' '?'\\s*':ch.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('\\s*'));
+const BANK_RULES=[ // [loại, [từ khóa không dấu], danh mục] — rule đứng trước được ưu tiên
+ ['thu',['shopeepay','shopee pay','airpay'],'RÚT TIỀN SHOPEE'],
+ ['thu',['vay','homecredit','home credit'],'VAY TIỀN'],
+ ['chi',['phi ship','ship don','phi van chuyen','van chuyen','phi giao hang'],'SHIP VẬN CHUYỂN / NHẬP HÀNG'],
+ ['chi',['nhap hang'],'NHẬP HÀNG'],
+ ['chi',['luong dong goi'],'LƯƠNG ĐÓNG GÓI'],['chi',['luong marketing','luong mkt'],'Lương MARKETING'],['chi',['luong van hanh','luong vh'],'LƯƠNG VẬN HÀNH'],
+ ['chi',['phi rut tien'],'PHÍ RÚT TIỀN SHOPEE'],
+ ['chi',['tra no','tra gop','tra tien vay'],'TRẢ NỢ'],
+ ['chi',['tien dien','evn'],'TIỀN ĐIỆN'],['chi',['tien nha','thue nha'],'TIỀN NHÀ'],['chi',['mat bang'],'THUÊ MẶT BẰNG'],
+ ['chi',['seeding'],'SEEDING'],
+ ['chi',['marketing','quang cao','facebook','tiktok ads','fb ads'],'CHI PHÍ MARKETING'],
+ ['chi',['bao bi','nilon','thung carton','bang keo','tui dong goi','dong goi'],'NGUYÊN VẬT LIỆU ĐÓNG GÓI'],
+ ['chi',['phan mem','canva','chatgpt','claude'],'Phần mềm'],
+ ['chi',['thiet bi','dung cu'],'ĐẦU TƯ THIẾT BỊ & DỤNG CỤ']
+].map(([t,k,c])=>({t,re:k.map(wre),c}));
+const keyOf=s=>nrm(s).replace(/[\d\/\-.:]+/g,' ').replace(/\s+/g,' ').trim();
+function bankClassify(row,hist){
+  const text=nrm(row.n+' '+row.w);
+  const k=keyOf(row.n);
+  if(k&&hist[row.t+'|'+k])return {c:hist[row.t+'|'+k],src:'lịch sử'};
+  if(/cho .{1,25} vay/.test(nrm(row.n))&&row.t==='chi')return {c:'CHO VAY',src:'quy tắc'};
+  for(const r of BANK_RULES)if(r.t===row.t&&r.re.some(x=>x.test(text)))return {c:r.c,src:'quy tắc'};
+  return {c:'CHƯA PHÂN LOẠI',src:''};
+}
+function parseBank(rows){
+  const hi=rows.findIndex(r=>r.some(c=>/phát sinh nợ/i.test(c))&&r.some(c=>/phát sinh có/i.test(c)));
+  if(hi<0)throw new Error('Không nhận ra file sao kê. Cần file sổ phụ MB Bank có cột "Phát sinh nợ" và "Phát sinh có".');
+  const H=rows[hi].map(x=>String(x).trim().toLowerCase()),ix=k=>H.findIndex(h=>h.startsWith(k));
+  const iD=ix('ngày giao dịch'),iNo=ix('số bút toán'),iN=ix('phát sinh nợ'),iC=ix('phát sinh có'),iB=ix('số dư'),iT=ix('nội dung'),iW=ix('đơn vị'),iAc=ix('tài khoản');
+  const money=v=>typeof v==='number'?v:Number(String(v||'').replace(/[^\d.-]/g,'')||0);
+  const flat=rows.slice(0,hi).map(r=>r.join(' ')).join(' ');
+  const om=/Opening Balance:\s*([\d.,]+)/i.exec(flat),pm=/From:\s*(\d{2}\/\d{2}\/\d{4}).*?To:\s*(\d{2}\/\d{2}\/\d{4})/.exec(flat),am=/Account No:\s*(\d+)/.exec(flat);
+  const out=[];let last=null;
+  for(const r of rows.slice(hi+1)){
+    if(/^tổng/i.test(String(r[0]).trim()))break;
+    let ds=r[iD],m;
+    if(ds instanceof Date)ds=ds.toLocaleDateString('en-GB')+' ';
+    m=/^(\d{2})\/(\d{2})\/(\d{4})/.exec(String(ds).trim());if(!m)continue;
+    const no=money(r[iN]),co=money(r[iC]);if(!no&&!co)continue;
+    out.push({d:`${m[3]}-${m[2]}-${m[1]}`,bk:String(r[iNo]||'').trim(),t:co>0?'thu':'chi',a:co>0?co:no,n:String(r[iT]||'').replace(/\s+/g,' ').trim(),w:String(r[iW]||'').replace(/\s+/g,' ').trim(),bal:money(r[iB])});
+    last=money(r[iB]);
+  }
+  const opening=om?money(om[1]):null,sumT=out.filter(x=>x.t==='thu').reduce((s,x)=>s+x.a,0),sumC=out.filter(x=>x.t==='chi').reduce((s,x)=>s+x.a,0);
+  let breaks=0;out.forEach((x,i)=>{if(i&&out[i-1].bal+(x.t==='thu'?x.a:-x.a)!==x.bal)breaks++});
+  const before=out.length?out[0].bal-(out[0].t==='thu'?out[0].a:-out[0].a):null;
+  return {rows:out,opening,closing:last,sumT,sumC,ok:out.length?breaks===0:null,breaks,before,partial:opening!=null&&before!=null&&before!==opening,from:pm&&pm[1],to:pm&&pm[2],acc:am&&am[1]};
+}
+function bankPrepare(P){
+  const hist={};S.tx.slice().sort((a,b)=>(a.d||'')<(b.d||'')?-1:1).forEach(x=>{const k=keyOf(x.n);if(k&&x.c&&x.c!=='CHƯA PHÂN LOẠI')hist[x.t+'|'+k]=x.c});
+  const have=new Set(S.tx.map(x=>x.bk).filter(Boolean)),seen=new Set();
+  P.rows.forEach(r=>{
+    const c=bankClassify(r,hist);r.c=c.c;r.src=c.src;
+    r.dup=!!(r.bk&&(have.has(r.bk)||seen.has(r.bk)));if(r.bk)seen.add(r.bk);
+    r.maybe=!r.dup&&S.tx.some(x=>!x.bk&&x.t===r.t&&x.a===r.a&&x.d&&Math.abs(daysBetween(x.d,r.d))<=1);
+    r.on=!r.dup&&!r.maybe;
+  });
+  return P;
+}
+function bankModal(P){
+  const catOpts=t=>[...new Set([...S.cats.filter(c=>c.t===t).map(c=>c.n),'CHƯA PHÂN LOẠI'])];
+  const nNew=P.rows.filter(r=>!r.dup).length,nDup=P.rows.length-nNew;
+  const sum=()=>{const on=P.rows.filter(r=>r.on);return `Sẽ nhập <b>${on.length}</b> giao dịch · thu <b class="pos">${fmt(on.filter(r=>r.t==='thu').reduce((s,r)=>s+r.a,0))}</b> · chi <b class="neg">${fmt(on.filter(r=>r.t==='chi').reduce((s,r)=>s+r.a,0))}</b> · cần kiểm tra danh mục: <b>${on.filter(r=>r.c==='CHƯA PHÂN LOẠI').length}</b>`};
+  const body=`<div class="note" style="margin-bottom:8px">Tài khoản ${esc(P.acc||'')} · ${esc(P.from||'')} → ${esc(P.to||'')} · ${P.rows.length} dòng${nDup?` · <b>${nDup}</b> dòng đã nhập trước đó (tự bỏ qua)`:''}<br>${P.ok===true?'<span class="chip c-g">Số dư từng dòng khớp liên tục</span>':'<span class="chip c-r">Số dư có đoạn không liền mạch ('+P.breaks+' chỗ) — kiểm tra lại file</span>'} Số dư sau giao dịch cuối: ${fmt(P.closing)}${P.partial?`<br><span class="chip c-a">Lưu ý</span> File chỉ có giao dịch từ ${fd(P.rows[0].d)} (số dư trước đó ${fmt(P.before)}, khác số dư đầu kỳ ${fmt(P.opening)}), các giao dịch trước ngày này không có trong file.`:''}</div>
+  <div class="row" style="margin-bottom:8px"><button class="btn s" id="bkall">Chọn tất cả</button><button class="btn s" id="bknone">Bỏ chọn hết</button><span class="note" id="bksum" style="flex:1">${sum()}</span></div>
+  <div class="tw" style="max-height:52vh"><table><thead><tr><th></th><th>Ngày</th><th>Loại</th><th class="r">Số tiền</th><th>Nội dung / Đối tác</th><th>Danh mục</th></tr></thead><tbody>
+  ${P.rows.map((r,i)=>`<tr style="${r.dup?'opacity:.45':''}"><td><input type="checkbox" data-bi="${i}" ${r.on?'checked':''} ${r.dup?'disabled':''}></td><td>${fd(r.d)}</td><td><span class="chip ${r.t==='thu'?'c-g':'c-r'}">${r.t==='thu'?'Thu':'Chi'}</span></td><td class="r ${r.t==='thu'?'pos':'neg'}">${fmt(r.a)}</td><td>${esc(r.n)}<div class="note">${esc(r.w)}${r.dup?' · <span class="chip c-n">đã có</span>':''}${r.maybe?' · <span class="chip c-a">có thể trùng khoản bạn đã ghi tay — đang bỏ chọn</span>':''}</div></td>
+  <td><select data-bc="${i}" style="max-width:190px">${catOpts(r.t).map(c=>`<option ${c===r.c?'selected':''}>${esc(c)}</option>`).join('')}</select>${r.src?`<div class="note">gợi ý từ ${r.src}</div>`:''}</td></tr>`).join('')}
+  </tbody></table></div>`;
+  modal('Nhập sao kê ngân hàng',body,{wide:true,actions:`<div class="row" style="justify-content:flex-end;margin-top:10px"><button class="btn" data-x="close">Hủy</button><button class="btn p" id="bkgo">Nhập vào sổ Thu / Chi</button></div>`});
+  const L=$('#layer'),upd=()=>{$('#bksum').innerHTML=sum()};
+  L.querySelectorAll('[data-bi]').forEach(e=>e.onchange=()=>{P.rows[e.dataset.bi].on=e.checked;upd()});
+  L.querySelectorAll('[data-bc]').forEach(e=>e.onchange=()=>{P.rows[e.dataset.bc].c=e.value;upd()});
+  $('#bkall').onclick=()=>{P.rows.forEach((r,i)=>{if(!r.dup){r.on=true;L.querySelector(`[data-bi="${i}"]`).checked=true}});upd()};
+  $('#bknone').onclick=()=>{P.rows.forEach((r,i)=>{r.on=false;const c=L.querySelector(`[data-bi="${i}"]`);if(c)c.checked=false});upd()};
+  $('#bkgo').onclick=()=>{
+    const on=P.rows.filter(r=>r.on);if(!on.length)return toast('Chưa chọn giao dịch nào');
+    on.forEach(r=>S.tx.push({id:uid('t'),t:r.t,d:r.d,c:r.c,a:r.a,n:r.n,g:'Sao kê MB'+(r.w?' · '+r.w:''),bk:r.bk}));
+    ensureCats();markDirty();closeModal();MONTH=ym(on.map(r=>r.d).sort().pop());render();toast('Đã nhập '+on.length+' giao dịch từ sao kê');
+  };
+}
+async function importBank(f){
+  const rows=await readSheet(f);
+  const P=bankPrepare(parseBank(rows));
+  if(!P.rows.length)throw new Error('Không có giao dịch nào trong file');
+  bankModal(P);
 }
 
 /* ---- Dòng tiền ---- */
@@ -952,6 +1042,7 @@ document.addEventListener('click',async e=>{
     case'seed':doSeed();break;
     case'blank':normalize(null);afterLoadInit();markDirty();render();break;
     case'addtx':addTx();break;
+    case'impbank':pickFile('.xlsx,.xls,.csv',importBank);break;
     case'txreset':TXF={m:'',t:'',c:'',q:'',chk:false,lim:100};render();break;
     case'txmore':TXF.lim+=200;render();break;
     case'addpo':poForm();break;

@@ -18,3 +18,4 @@ Người dùng: chủ doanh nghiệp nhỏ bán gia dụng trên Shopee, nói ti
 - Sau khi sửa: chạy `node -e` kiểm cú pháp script, chạy 2 file test, rồi push `main`.
 
 - Nhập hàng có 2 tab (`PF.tab`): 'po' (đơn nhập, lọc `PF`, lịch tháng `poCalendar`; hoàn thành = `poDone`: đã nhận + hết nợ) và 'recv' (`vRecv`, lịch giao/nhận hàng đã xác nhận cho nhân viên trực, dữ liệu `S.recv` = {id,d,kind nhan|giao,who,time,pack,qty,note,po,done}; `recvForm`, `recvText` để sao chép gửi Zalo). `S.recv` đã nằm trong normalize/mergeState/docsFor/wipe. Test: tools/test_recv.py.
+- Nhập sao kê MB Bank (nút ở tab Thu/Chi): `parseBank(rows)` đọc sổ phụ (cột Phát sinh nợ/có), `bankPrepare` gợi ý danh mục (lịch sử `keyOf` → `BANK_RULES` → CHƯA PHÂN LOẠI), bỏ qua dòng đã nhập (tx.bk = số bút toán) và cảnh báo dòng có thể trùng khoản ghi tay; `bankModal` xem trước/sửa danh mục. Thêm quy tắc mới: sửa `BANK_RULES`. Test: tools/test_bank.py <file.json các dòng sheet>.

@@ -431,7 +431,7 @@ function vTx(){
   const show=rows.slice(0,TXF.lim);
   const G=bankGap();
   const gapBar=`<div class="card" style="margin-bottom:12px"><div class="row"><b>Số dư sổ: ${vnd(balance())}</b>${G?`<span class="note">Ngân hàng (${fd(G.d)}): ${vnd(G.bank)}</span><span class="chip ${G.gap?'c-r':'c-g'}">${G.gap?'Lệch '+sgn(G.gap):'Khớp ngân hàng'}</span>`:'<span class="note">Chưa đối chiếu với ngân hàng</span>'}<span class="sp"></span><button class="btn s" data-act="recon">Đối chiếu số dư</button></div></div>`;
-  return `<div class="row" style="margin-bottom:12px"><div><h1>Thu / Chi</h1><div class="note">Sổ giao dịch · <span id="savestate">${storeMode==='cloud'?'Lưu trên cloud':'Lưu trên trình duyệt'}</span></div></div><span class="sp"></span><button class="btn" data-act="impbank">📥 Nhập sao kê ngân hàng</button><button class="btn p" data-act="addtx">+ Ghi thu / chi</button></div>
+  return `<div class="row" style="margin-bottom:12px"><div><h1>Thu / Chi</h1><div class="note">Sổ giao dịch · <span id="savestate">${storeMode==='cloud'?'Lưu trên cloud':'Lưu trên trình duyệt'}</span></div></div><span class="sp"></span><button class="btn" data-act="impbank">📥 Nhập sao kê</button><button class="btn" data-act="swexp">📤 Xuất cho Salework</button><button class="btn p" data-act="addtx">+ Ghi thu / chi</button></div>
   ${gapBar}<div class="card" style="margin-bottom:12px"><div class="row">
    <select data-txf="m"><option value="">Tất cả tháng</option>${ms.map(m=>`<option value="${m}" ${TXF.m===m?'selected':''}>${mlabel(m)}</option>`).join('')}<option value="none" ${TXF.m==='none'?'selected':''}>Chưa có ngày</option></select>
    <select data-txf="t"><option value="">Thu + Chi</option><option value="thu" ${TXF.t==='thu'?'selected':''}>Chỉ thu</option><option value="chi" ${TXF.t==='chi'?'selected':''}>Chỉ chi</option></select>
@@ -516,6 +516,86 @@ function vFixed(){
    return `<tr><td><b>${esc(p.n)}</b>${p.until?`<div class="note">đến ${fd(p.until)}</div>`:''}</td><td>${esc(p.c)||'<span class="note">chưa chọn</span>'}</td><td class="r">${fmt(p.a)}</td><td>Ngày ${Number(p.d.slice(8,10))} hằng tháng</td><td>${chip}</td>
    <td class="r" style="white-space:nowrap">${dt&&!paid?`<button class="btn s p" data-fx-pay="${p.id}">Đã trả</button> `:''}${paid&&p.paid&&p.paid[m]?`<button class="btn s" data-fx-undo="${p.id}">Hoàn tác</button> `:''}<button class="btn s" data-fx-edit="${p.id}">Sửa</button> <button class="btn s d" data-fx-del="${p.id}">Xóa</button></td></tr>`}).join('')}
   </tbody></table></div><p class="note">Bấm <b>Đã trả</b> để ghi khoản chi vào sổ Thu/Chi và đánh dấu tháng này đã xong. Khoản có sẵn trong sổ cùng danh mục và số tiền cũng được tự nhận là đã trả. Khoản chưa trả tự vào dự báo dòng tiền (quá hạn tính vào hôm nay).</p>`:'<div class="card empty">Chưa có khoản cố định nào. Bấm một nút "Thêm nhanh" phía trên hoặc "+ Thêm khoản cố định".</div>'}`;
+}
+
+/* ---- Xuất Thu/Chi cho Salework (nhập tay vào mục "Thu/Chi khác") ---- */
+const SW_SKIP=['NHẬP HÀNG','SHIP VẬN CHUYỂN / NHẬP HÀNG','TRẢ NỢ','VAY NỢ','CHO VAY','VAY TIỀN','RÚT TIỀN SHOPEE','CHƯA PHÂN LOẠI','KHOẢNG THU','DROPSHIP - SILKVENUS','BÁN LẺ NGOẠI SÀN','GMV BÁN LẺ NGOẠI SÀN'];
+let SW=null;
+const en=n=>Math.round(n||0).toLocaleString('en-US');
+function copyText(s){
+  return (navigator.clipboard?navigator.clipboard.writeText(s):Promise.reject()).catch(()=>{const a=document.createElement('textarea');a.value=s;document.body.appendChild(a);a.select();try{document.execCommand('copy')}catch(e){}a.remove()});
+}
+function swRange(){
+  if(SW.per==='day')return [SW.from,SW.to<SW.from?SW.from:SW.to];
+  if(SW.per==='month')return [SW.m+'-01',SW.m+'-31'];
+  return [SW.y+'-01-01',SW.y+'-12-31'];
+}
+function swData(){
+  const [a,b]=swRange(),skip=new Set(S.cfg.swSkip||SW_SKIP);
+  const inRange=S.tx.filter(x=>x.t===SW.t&&x.d&&x.d>=a&&x.d<=b);
+  const cats={};inRange.forEach(x=>{const c=cats[x.c]=cats[x.c]||{n:0,a:0};c.n++;c.a+=x.a});
+  const use=inRange.filter(x=>!skip.has(x.c)),G={},td=today();
+  const MP=S.cfg.swMap||{};
+  use.forEach(x=>{const pk=SW.gr==='day'?x.d:SW.gr==='month'?x.d.slice(0,7):x.d.slice(0,4),ti=MP[x.c]||x.c,k=pk+'|'+ti;(G[k]=G[k]||{pk,c:ti,cat:x.c,items:[]}).items.push(x)});
+  const order=S.cats.filter(c=>c.t===SW.t).map(c=>c.n);
+  const rows=Object.values(G).map(g=>{
+    const pk=g.pk,end=pk.length===10?pk:pk.length===7?pk+'-'+String(new Date(Number(pk.slice(0,4)),Number(pk.slice(5,7)),0).getDate()).padStart(2,'0'):pk+'-12-31';
+    g.date=end>td?td:end;g.a=g.items.reduce((s,x)=>s+x.a,0);
+    const items=g.items.slice().sort((x,y)=>x.d<y.d?-1:x.d>y.d?1:0),cnt={};
+    items.forEach(x=>{const l=x.n||x.g||x.c;cnt[l]=(cnt[l]||0)+1});
+    g.note=items.map(x=>{const l=x.n||x.g||x.c;return `${l}${cnt[l]>1?' ('+fd(x.d).slice(0,5)+')':''}: ${en(x.a)} ₫`}).join('; ');
+    g.key=[SW.t,SW.gr,pk,g.c].join('|');
+    return g;
+  }).sort((x,y)=>x.pk<y.pk?-1:x.pk>y.pk?1:order.indexOf(x.cat)-order.indexOf(y.cat));
+  return {rows,cats,skip,undated:S.tx.filter(x=>!x.d&&x.t===SW.t).length};
+}
+function swTable(D){
+  const C=S.cfg.sw;
+  return [['Tiêu đề','Danh mục','Ngày tạo','Số tiền','Kênh','Cửa hàng','Người tạo','Ghi chú'],...D.rows.map(r=>[r.c,C.cat,fd(r.date),r.a,C.kenh,C.shop,C.user,r.note])];
+}
+function swCsv(tb){return '﻿'+tb.map(r=>r.map(c=>{c=String(c==null?'':c);return /[",\n;]/.test(c)?'"'+c.replace(/"/g,'""')+'"':c}).join(',')).join('\r\n')}
+function download(name,blob){const u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),2000)}
+function swName(ext){return 'salework_'+(SW.t==='chi'?'chi':'thu')+'_'+(SW.per==='day'?SW.from+(SW.to>SW.from?'_'+SW.to:''):SW.per==='month'?SW.m:SW.y)+'.'+ext}
+function swOpen(){
+  const t0=today(),ms=isoMonths();
+  S.cfg.sw=Object.assign({cat:'Khác',kenh:'Chưa phân bổ',shop:'',user:''},S.cfg.sw||{});
+  S.cfg.swDone=S.cfg.swDone||{};
+  SW=SW||{t:'chi',per:'month',gr:'month',m:ms[ms.length-1],y:t0.slice(0,4),from:t0,to:t0};
+  swDraw();
+}
+function swDraw(){
+  const D=swData(),C=S.cfg.sw,done=S.cfg.swDone,ys=[...new Set([...S.tx.map(x=>x.d&&x.d.slice(0,4)).filter(Boolean),today().slice(0,4)])].sort().reverse(),ms=isoMonths().reverse();
+  const keep=document.querySelector('#layer .modal');const st=keep?keep.scrollTop:0;
+  const sel=(k,opts,v)=>`<select data-swv="${k}">${opts.map(o=>`<option value="${o[0]}" ${String(o[0])===String(v)?'selected':''}>${esc(o[1])}</option>`).join('')}</select>`;
+  const total=D.rows.reduce((s,r)=>s+r.a,0),nDone=D.rows.filter(r=>done[r.key]===r.a).length;
+  const body=`<div class="row" style="margin-bottom:10px"><div class="seg"><button class="${SW.t==='chi'?'on c':''}" data-sw="t:chi">XUẤT CHI</button><button class="${SW.t==='thu'?'on t':''}" data-sw="t:thu">XUẤT THU</button></div>
+   <div class="seg"><button class="${SW.per==='day'?'on':''}" data-sw="per:day">Theo ngày</button><button class="${SW.per==='month'?'on':''}" data-sw="per:month">Theo tháng</button><button class="${SW.per==='year'?'on':''}" data-sw="per:year">Theo năm</button></div>
+   ${SW.per==='day'?`<input type="date" data-swv="from" value="${SW.from}"> → <input type="date" data-swv="to" value="${SW.to}">`:SW.per==='month'?sel('m',ms.map(m=>[m,'Tháng '+mlabel(m)]),SW.m):sel('y',ys.map(y=>[y,'Năm '+y]),SW.y)}
+   <label class="note">Mỗi dòng gộp theo ${sel('gr',[['day','ngày'],['month','tháng'],['year','năm']],SW.gr)}</label></div>
+  <details style="margin-bottom:8px"><summary class="note">Cài đặt cột Salework: Danh mục "${esc(C.cat)}" · Kênh "${esc(C.kenh)}"${C.shop?' · Cửa hàng "'+esc(C.shop)+'"':''}${C.user?' · Người tạo "'+esc(C.user)+'"':''}</summary><div class="two" style="margin-top:6px"><div class="fld"><label>Danh mục trên Salework</label><input data-swc="cat" value="${esc(C.cat)}"></div><div class="fld"><label>Kênh</label><input data-swc="kenh" value="${esc(C.kenh)}"></div><div class="fld"><label>Cửa hàng</label><input data-swc="shop" value="${esc(C.shop)}"></div><div class="fld"><label>Người tạo</label><input data-swc="user" value="${esc(C.user)}"></div></div></details>
+  <details style="margin-bottom:8px"><summary class="note">Danh mục được xuất (${Object.keys(D.cats).filter(c=>!D.skip.has(c)).length}/${Object.keys(D.cats).length}) — bỏ chọn các khoản không nhập ở Thu/Chi khác như nhập hàng, vay/trả nợ, rút tiền Shopee</summary><div class="row" style="margin-top:6px">${Object.entries(D.cats).map(([c,v])=>`<label class="chip ${D.skip.has(c)?'c-n':'c-g'}" style="cursor:pointer"><input type="checkbox" data-swk="${esc(c)}" ${D.skip.has(c)?'':'checked'}> ${esc(c)} · ${fmt(v.a)}</label>`).join('')||'<span class="note">Kỳ này chưa có giao dịch</span>'}</div><div class="note" style="margin-top:8px">Đổi tên tiêu đề khi nhập Salework (để trống = giữ tên danh mục; hai danh mục cùng tiêu đề sẽ được gộp thành một dòng):</div><div class="two">${Object.keys(D.cats).filter(c=>!D.skip.has(c)).map(c=>`<div class="fld"><label>${esc(c)}</label><input data-swm="${esc(c)}" value="${esc((S.cfg.swMap||{})[c]||'')}" placeholder="${esc(c)}"></div>`).join('')}</div></details>
+  <div class="row" style="margin-bottom:8px"><b>${D.rows.length} dòng · tổng ${vnd(total)}</b><span class="note">Đã nhập Salework ${nDone}/${D.rows.length}</span>${D.undated?`<span class="chip c-a">${D.undated} giao dịch chưa có ngày không được xuất</span>`:''}<span class="sp"></span><button class="btn s" data-sw="copyall">Sao chép bảng</button><button class="btn s" data-sw="csv">Tải CSV</button><button class="btn p s" data-sw="xlsx">Tải Excel</button></div>
+  ${D.rows.length?`<div class="tw" style="max-height:48vh"><table><thead><tr><th>Đã nhập</th><th>Tiêu đề</th><th>Danh mục</th><th>Ngày tạo</th><th class="r">Số tiền</th><th>Kênh</th><th>Ghi chú</th></tr></thead><tbody>
+  ${D.rows.map((r,i)=>`<tr style="${done[r.key]===r.a?'opacity:.5':''}"><td><input type="checkbox" data-swd="${i}" ${done[r.key]===r.a?'checked':''}></td><td><b>${esc(r.c)}</b> <button class="btn s" data-sw="cp:${i}:c" title="Sao chép tiêu đề">⧉</button></td><td>${esc(C.cat)}</td><td>${fd(r.date)}</td><td class="r">${fmt(r.a)} <button class="btn s" data-sw="cp:${i}:a" title="Sao chép số tiền (chỉ số)">⧉</button></td><td>${esc(C.kenh)}</td><td style="min-width:240px">${esc(r.note)} <button class="btn s" data-sw="cp:${i}:n" title="Sao chép ghi chú">⧉</button></td></tr>`).join('')}</tbody></table></div><p class="note">Bấm ⧉ để sao chép từng ô rồi dán vào Salework, tick "Đã nhập" để biết đã làm tới đâu (app nhớ). Nếu sau đó số tiền dòng đó đổi, dấu tick tự bỏ để bạn nhập lại.</p>`:'<div class="card empty">Không có giao dịch phù hợp trong kỳ này</div>'}`;
+  modal('Xuất Thu/Chi cho Salework',body,{wide:true,actions:'<div class="row" style="justify-content:flex-end;margin-top:8px"><button class="btn" data-x="close">Đóng</button></div>'});
+  const L=$('#layer'),mod=L.querySelector('.modal');mod.scrollTop=st;
+  L.onclick=async e=>{
+    const b=e.target.closest('[data-sw]');if(!b)return;const [k,...a]=b.dataset.sw.split(':');
+    if(k==='t'){SW.t=a[0];swDraw()}
+    else if(k==='per'){SW.per=a[0];SW.gr=a[0]==='day'?'day':'month';swDraw()}
+    else if(k==='cp'){const r=D.rows[a[0]],v=a[1]==='a'?String(r.a):a[1]==='c'?r.c:r.note;await copyText(v);toast('Đã sao chép: '+(v.length>40?v.slice(0,40)+'…':v))}
+    else if(k==='copyall'){await copyText(swTable(D).map(r=>r.join('\t')).join('\n'));toast('Đã sao chép cả bảng')}
+    else if(k==='csv'){download(swName('csv'),new Blob([swCsv(swTable(D))],{type:'text/csv;charset=utf-8'}))}
+    else if(k==='xlsx'){try{await loadXLSX();const ws=XLSX.utils.aoa_to_sheet(swTable(D));ws['!cols']=[{wch:30},{wch:12},{wch:12},{wch:14},{wch:14},{wch:12},{wch:14},{wch:70}];const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,SW.t==='chi'?'Chi':'Thu');XLSX.writeFile(wb,swName('xlsx'))}catch(err){toast(err.message+' — thử tải CSV')}}
+  };
+  L.onchange=e=>{
+    const t=e.target;
+    if(t.dataset.swv){SW[t.dataset.swv]=t.value;swDraw()}
+    else if(t.dataset.swc){S.cfg.sw[t.dataset.swc]=t.value;markDirty();swDraw()}
+    else if(t.dataset.swm!==undefined){S.cfg.swMap=S.cfg.swMap||{};const v=t.value.trim();if(v)S.cfg.swMap[t.dataset.swm]=v;else delete S.cfg.swMap[t.dataset.swm];markDirty();swDraw()}
+    else if(t.dataset.swk!==undefined){const s=new Set(S.cfg.swSkip||SW_SKIP);t.checked?s.delete(t.dataset.swk):s.add(t.dataset.swk);S.cfg.swSkip=[...s];markDirty();swDraw()}
+    else if(t.dataset.swd!==undefined){const r=D.rows[t.dataset.swd];if(t.checked)S.cfg.swDone[r.key]=r.a;else delete S.cfg.swDone[r.key];markDirty();swDraw()}
+  };
 }
 
 /* ---- Đối chiếu số dư ngân hàng ---- */
@@ -1015,8 +1095,11 @@ function skuForm(){
   });
 }
 function numFrom(v){if(v==null||v==='')return null;if(typeof v==='number')return v;const s=String(v).trim().replace(/\s/g,'');if(/^\d+,\d+$/.test(s))return Number(s.replace(',','.'));const n=Number(s.replace(/\./g,'').replace(',','.'));return isNaN(n)?null:n}
+async function loadXLSX(){
+  if(!window.XLSX){await new Promise((res,rej)=>{const s=document.createElement('script');s.src='https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';s.onload=res;s.onerror=()=>rej(new Error('Không tải được thư viện Excel (kiểm tra mạng)'));document.head.appendChild(s)})}
+}
 async function readSheet(file){
-  if(!window.XLSX){await new Promise((res,rej)=>{const s=document.createElement('script');s.src='https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';s.onload=res;s.onerror=()=>rej(new Error('Không tải được thư viện đọc Excel'));document.head.appendChild(s)})}
+  await loadXLSX();
   const buf=await file.arrayBuffer();const wb=XLSX.read(buf,{type:'array'});
   return XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,defval:''});
 }
@@ -1133,6 +1216,7 @@ document.addEventListener('click',async e=>{
     case'addtx':addTx();break;
     case'addfixed':fixedForm();break;
     case'recon':bankRecon();break;
+    case'swexp':swOpen();break;
     case'impbank':pickFile('.xlsx,.xls,.csv',importBank);break;
     case'txreset':TXF={m:'',t:'',c:'',q:'',chk:false,lim:100};render();break;
     case'txmore':TXF.lim+=200;render();break;

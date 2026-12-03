@@ -26,6 +26,7 @@ h1{font-size:20px;margin:0 0 4px}h2{font-size:15px;margin:0 0 10px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;box-shadow:var(--sh)}
 .grid{display:grid;gap:12px}
 .g4{grid-template-columns:repeat(auto-fit,minmax(190px,1fr))}
+.g3{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
 .g2{grid-template-columns:repeat(auto-fit,minmax(340px,1fr))}
 .kpi .l{color:var(--mut);font-size:12px}.kpi .v{font-size:22px;font-weight:700;margin-top:2px;letter-spacing:-.3px}.kpi .s{font-size:12px;color:var(--mut);margin-top:2px}
 .pos{color:var(--pri)}.neg{color:var(--red)}.mut{color:var(--mut)}
@@ -426,8 +427,10 @@ function vTx(){
   const ms=isoMonths().reverse();
   const cats=[...new Set(S.cats.filter(c=>!TXF.t||c.t===TXF.t).map(c=>c.n))].sort();
   const show=rows.slice(0,TXF.lim);
+  const G=bankGap();
+  const gapBar=`<div class="card" style="margin-bottom:12px"><div class="row"><b>Số dư sổ: ${vnd(balance())}</b>${G?`<span class="note">Ngân hàng (${fd(G.d)}): ${vnd(G.bank)}</span><span class="chip ${G.gap?'c-r':'c-g'}">${G.gap?'Lệch '+sgn(G.gap):'Khớp ngân hàng'}</span>`:'<span class="note">Chưa đối chiếu với ngân hàng</span>'}<span class="sp"></span><button class="btn s" data-act="recon">Đối chiếu số dư</button></div></div>`;
   return `<div class="row" style="margin-bottom:12px"><div><h1>Thu / Chi</h1><div class="note">Sổ giao dịch · <span id="savestate">${storeMode==='cloud'?'Lưu trên cloud':'Lưu trên trình duyệt'}</span></div></div><span class="sp"></span><button class="btn" data-act="impbank">📥 Nhập sao kê ngân hàng</button><button class="btn p" data-act="addtx">+ Ghi thu / chi</button></div>
-  <div class="card" style="margin-bottom:12px"><div class="row">
+  ${gapBar}<div class="card" style="margin-bottom:12px"><div class="row">
    <select data-txf="m"><option value="">Tất cả tháng</option>${ms.map(m=>`<option value="${m}" ${TXF.m===m?'selected':''}>${mlabel(m)}</option>`).join('')}<option value="none" ${TXF.m==='none'?'selected':''}>Chưa có ngày</option></select>
    <select data-txf="t"><option value="">Thu + Chi</option><option value="thu" ${TXF.t==='thu'?'selected':''}>Chỉ thu</option><option value="chi" ${TXF.t==='chi'?'selected':''}>Chỉ chi</option></select>
    <select data-txf="c"><option value="">Mọi danh mục</option>${cats.map(c=>`<option ${TXF.c===c?'selected':''}>${esc(c)}</option>`).join('')}</select>
@@ -465,6 +468,32 @@ function addTx(r){
     else{S.tx.push(Object.assign({id:uid('t')},v));toast('Đã ghi '+(v.t==='thu'?'thu ':'chi ')+vnd(v.a))}
     ensureCats();markDirty();closeModal();MONTH=v.d?ym(v.d):MONTH;render();
   });
+}
+
+/* ---- Đối chiếu số dư ngân hàng ---- */
+function balanceAt(d){let b=(S.cfg.opening||0)+(S.cfg.adj||0);S.tx.forEach(r=>{if(!r.d||r.d<=d)b+=r.t==='thu'?r.a:-r.a});return b}
+function bankGap(){const r=S.cfg.bankRef;return r&&r.d?{d:r.d,bank:r.bal,book:balanceAt(r.d),gap:balanceAt(r.d)-r.bal}:null}
+function bankRecon(){
+  const R=S.cfg.bankRef||{d:today(),bal:'',from:''};
+  const body=`<div class="two"><div class="fld"><label>Tính đến ngày</label><input id="rd" type="date" value="${esc(R.d)}"></div><div class="fld"><label>Số dư thực tế trên app MB (₫)</label><input id="rb" inputmode="numeric" data-money value="${R.bal===''?'':fmt(R.bal)}" placeholder="0"></div></div><div id="rout" style="margin-top:10px"></div>`;
+  modal('Đối chiếu số dư ngân hàng',body,{actions:`<div class="row" style="justify-content:flex-end;margin-top:10px"><button class="btn" data-x="close">Đóng</button><button class="btn" id="rsave">Chỉ lưu mốc</button><button class="btn p" id="rfix">Điều chỉnh để khớp</button></div>`});
+  const get=()=>({d:$('#rd').value,bal:parseMoney($('#rb').value)});
+  const draw=()=>{
+    const {d,bal}=get(),hasB=$('#rb').value.trim()!=='';
+    if(!d){$('#rout').innerHTML='';return}
+    const book=balanceAt(d),gap=book-bal;
+    const after=S.tx.filter(x=>x.d&&x.d>d).length,nod=S.tx.filter(x=>!x.d).length;
+    const un=R.from?S.tx.filter(x=>!x.bk&&x.d&&x.d>=R.from&&x.d<=d).sort((a,b)=>a.d<b.d?-1:1):[];
+    $('#rout').innerHTML=`<div class="grid g3"><div class="card kpi"><div class="l">Số dư trong sổ</div><div class="v">${fmt(book)}</div></div><div class="card kpi"><div class="l">Ngân hàng</div><div class="v">${hasB?fmt(bal):'—'}</div></div><div class="card kpi"><div class="l">Chênh lệch</div><div class="v ${hasB&&gap?'neg':'pos'}">${hasB?(gap?sgn(gap):'Khớp ✓'):'—'}</div></div></div>
+    <p class="note">Số dư sổ = số dư gốc ${fmt(S.cfg.opening||0)} + điều chỉnh ${fmt(S.cfg.adj||0)} + toàn bộ thu − chi đến ngày ${fd(d)}.${after?` Có ${after} giao dịch sau ngày này (không tính).`:''}${nod?` ${nod} giao dịch chưa có ngày vẫn được tính vào số dư.`:''}</p>
+    ${hasB&&gap?`<p class="note"><b>Cách xử lý:</b> nếu chênh lệch do sổ thiếu/thừa giao dịch, hãy thêm hoặc xóa giao dịch trong Thu/Chi. Nếu là khoản cũ không truy được (tiền mặt, ví Shopee, số dư gốc sai), bấm <b>Điều chỉnh để khớp</b>: app cộng ${sgn(-gap)} vào "Điều chỉnh số dư" để sổ bằng ngân hàng tại ngày ${fd(d)}, không đụng đến báo cáo lãi lỗ.</p>`:''}
+    ${un.length?`<details style="margin-top:6px"><summary><b>${un.length}</b> khoản ghi tay trong kỳ sao kê mà ngân hàng không có (tiền mặt, ví Shopee hoặc ghi trùng)</summary><div class="tw" style="max-height:200px"><table><tbody>${un.slice(0,40).map(x=>`<tr><td>${fd(x.d)}</td><td>${esc(x.c)}</td><td class="r ${x.t==='thu'?'pos':'neg'}">${x.t==='thu'?'+':'−'}${fmt(x.a)}</td><td>${esc(x.n)}</td></tr>`).join('')}</tbody></table></div></details>`:''}`;
+  };
+  $('#rd').oninput=draw;$('#rb').addEventListener('input',draw);draw();
+  const save=()=>{const {d,bal}=get();if(!d||$('#rb').value.trim()==='')return toast('Nhập ngày và số dư ngân hàng'),false;S.cfg.bankRef={d,bal,from:R.from||''};return true};
+  $('#rsave').onclick=()=>{if(save()){markDirty();closeModal();render();toast('Đã lưu mốc đối chiếu')}};
+  $('#rfix').onclick=async()=>{if(!save())return;const gap=balanceAt(S.cfg.bankRef.d)-S.cfg.bankRef.bal;if(!gap){markDirty();closeModal();render();return toast('Đã khớp, không cần điều chỉnh')}
+    S.cfg.adj=(S.cfg.adj||0)-gap;markDirty();closeModal();render();toast('Đã điều chỉnh '+sgn(-gap)+', số dư sổ khớp ngân hàng')};
 }
 
 /* ---- Nhập sao kê ngân hàng (MB Bank) ---- */
@@ -547,7 +576,9 @@ function bankModal(P){
   $('#bkgo').onclick=()=>{
     const on=P.rows.filter(r=>r.on);if(!on.length)return toast('Chưa chọn giao dịch nào');
     on.forEach(r=>S.tx.push({id:uid('t'),t:r.t,d:r.d,c:r.c,a:r.a,n:r.n,g:'Sao kê MB'+(r.w?' · '+r.w:''),bk:r.bk}));
-    ensureCats();markDirty();closeModal();MONTH=ym(on.map(r=>r.d).sort().pop());render();toast('Đã nhập '+on.length+' giao dịch từ sao kê');
+    const last=P.rows[P.rows.length-1],old=S.cfg.bankRef;
+    if(!old||!old.d||last.d>=old.d)S.cfg.bankRef={d:last.d,bal:P.closing,from:P.rows[0].d};
+    ensureCats();markDirty();closeModal();MONTH=ym(on.map(r=>r.d).sort().pop());render();toast('Đã nhập '+on.length+' giao dịch từ sao kê');setTimeout(bankRecon,400);
   };
 }
 async function importBank(f){
@@ -1042,6 +1073,7 @@ document.addEventListener('click',async e=>{
     case'seed':doSeed();break;
     case'blank':normalize(null);afterLoadInit();markDirty();render();break;
     case'addtx':addTx();break;
+    case'recon':bankRecon();break;
     case'impbank':pickFile('.xlsx,.xls,.csv',importBank);break;
     case'txreset':TXF={m:'',t:'',c:'',q:'',chk:false,lim:100};render();break;
     case'txmore':TXF.lim+=200;render();break;

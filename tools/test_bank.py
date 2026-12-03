@@ -25,5 +25,9 @@ async def main():
         # nhập lần 2 -> toàn bộ là trùng
         await pg.evaluate("rows=>{window.__P=bankPrepare(parseBank(rows))}",ROWS)
         print('lần 2 dup',await pg.evaluate("__P.rows.filter(r=>r.dup).length"))
+        await pg.wait_for_selector('#rfix'); await pg.screenshot(path='/tmp/bank2.png')
+        print('ref',await pg.evaluate("S.cfg.bankRef"),'gap',await pg.evaluate("bankGap().gap"))
+        await pg.click('#rfix'); print('after fix gap',await pg.evaluate("bankGap().gap"),'adj',await pg.evaluate("S.cfg.adj"))
+        await pg.screenshot(path='/tmp/bank3.png')
         print('ERRS',errs); await b.close()
 asyncio.run(main())
